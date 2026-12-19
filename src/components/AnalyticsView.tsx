@@ -1,36 +1,88 @@
-import React, { useState } from 'react';
-import { BarChart3, Check, Copy, Download, FileCode2, FileText } from 'lucide-react';
-import type { CellEvalResult, EvalRunRecord, EvalSuite, VariantSummary } from '../types';
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Calculator,
+  Check,
+  Copy,
+  Download,
+  FileCode2,
+  FileText,
+  Pin,
+  RotateCcw,
+  Zap,
+} from 'lucide-react';
+import { t } from '../i18n';
+import type {
+  CellEvalResult,
+  ColumnSummary,
+  EvalRunRecord,
+  EvalSuite,
+  Locale,
+} from '../types';
+import { toYaml } from '../engine/codecs';
 import {
   downloadTextFile,
+  generateJUnitXmlReport,
   generateMarkdownReport,
   generateStandaloneHtmlReport,
 } from '../engine/export';
 import { formatUsd } from '../engine/tokens';
 
 interface AnalyticsViewProps {
+  locale: Locale;
   suite: EvalSuite;
-  summaries: VariantSummary[];
+  summaries: ColumnSummary[];
   results: CellEvalResult[];
   history: EvalRunRecord[];
-  providerLabel: string;
+  pinnedBaselineId: string | null;
+  onRestoreRun: (run: EvalRunRecord) => void;
+  onPinHistoryRun: (run: EvalRunRecord) => void;
+  onToast: (type: 'success' | 'info' | 'error', text: string) => void;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  locale,
   suite,
   summaries,
   results,
   history,
-  providerLabel,
+  pinnedBaselineId,
+  onRestoreRun,
+  onPinHistoryRun,
+  onToast,
 }) => {
   const [copiedMd, setCopiedMd] = useState(false);
+  const [monthlyVolumeK, setMonthlyVolumeK] = useState(250); // 250k requests/month
 
-  const mdReport = generateMarkdownReport(suite, summaries, results, providerLabel);
+  const mdReport = useMemo(
+    () => generateMarkdownReport(suite, summaries, results),
+    [suite, summaries, results]
+  );
+
+  const failureStats = useMemo(() => {
+    const map = new Map<string, { label: string; type: string; failed: number; total: number }>();
+    for (const r of results) {
+      if (r.streaming) continue;
+      for (const a of r.assertions) {
+        const key = `${a.type}:${a.label}`;
+        const cur = map.get(key) ?? { label: a.label, type: a.type, failed: 0, total: 0 };
+        cur.total++;
+        if (!a.passed) cur.failed++;
+        map.set(key, cur);
+      }
+    }
+    return Array.from(map.values())
+      .filter((x) => x.failed > 0)
+      .sort((a, b) => b.failed - a.failed)
+      .slice(0, 6);
+  }, [results]);
 
   const copyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(mdReport);
       setCopiedMd(true);
+      onToast('success', 'Copied GitHub PR Markdown scorecard to clipboard.');
       setTimeout(() => setCopiedMd(false), 1800);
     } catch {
       downloadTextFile(`${suite.id}-report.md`, mdReport, 'text/markdown;charset=utf-8');
@@ -38,38 +90,74 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   };
 
   const exportHtml = () => {
-    const html = generateStandaloneHtmlReport(suite, summaries, results, providerLabel);
+    const html = generateStandaloneHtmlReport(suite, summaries, results);
     downloadTextFile(`${suite.id}-report.html`, html, 'text/html;charset=utf-8');
+    onToast('success', `Exported ${suite.id}-report.html`);
   };
 
-  const maxLatency = Math.max(400, ...summaries.map((s) => s.avgLatencyMs * 1.25));
-  const maxTokens = Math.max(100, ...summaries.map((s) => s.avgTokens));
+  const exportYaml = () => {
+    const yaml = toYaml(suite);
+    downloadTextFile(`${suite.id}.promptbench.yaml`, yaml, 'text/yaml;charset=utf-8');
+    onToast('success', `Exported Git-friendly ${suite.id}.promptbench.yaml`);
+  };
+
+  const exportJUnit = () => {
+    const xml = generateJUnitXmlReport(suite, results.filter((r) => !r.streaming));
+    downloadTextFile(`${suite.id}-junit.xml`, xml, 'application/xml;charset=utf-8');
+    onToast('success', `Exported CI-ready ${suite.id}-junit.xml`);
+  };
+
+  const maxLatency = Math.max(400, ...summaries.map((s) => s.avgLatencyMs * 1.28));
+  const bestPass = summaries.reduce((m, s) => Math.max(m, s.passRate), 0);
+  const avgTps =
+    summaries.length > 0
+      ? Math.round((summaries.reduce((acc, s) => acc + s.avgTokensPerSec, 0) / summaries.length) * 10) / 10
+      : 0;
+  const avgTtft =
+    summaries.length > 0
+      ? Math.round(summaries.reduce((acc, s) => acc + s.avgTtftMs, 0) / summaries.length)
+      : 0;
+  const totalRunCost = summaries.reduce((acc, s) => acc + s.totalCostUsd, 0);
 
   return (
     <div className="space-y-5">
       {/* Export Actions Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border pb-border pb-panel p-4">
         <div>
-          <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+          <h3 className="text-sm font-semibold pb-text flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-indigo-400" />
-            Benchmark Analytics & Shareable Reports
+            {t(locale, 'analyticsTitle')}
           </h3>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Copy a GitHub PR Markdown scorecard or export a standalone HTML report for your team.
-          </p>
+          <p className="text-xs pb-muted mt-0.5">{t(locale, 'analyticsSub')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={copyMarkdown}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-950 hover:border-indigo-500/60 text-xs font-medium text-zinc-100 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
           >
             {copiedMd ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
             ) : (
               <Copy className="w-3.5 h-3.5 text-indigo-400" />
             )}
-            {copiedMd ? 'Copied PR Markdown!' : 'Copy Markdown Report'}
+            {copiedMd ? t(locale, 'copiedMarkdown') : t(locale, 'copyMarkdown')}
+          </button>
+          <button
+            type="button"
+            onClick={exportYaml}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+          >
+            <FileCode2 className="w-3.5 h-3.5 text-amber-400" />
+            {t(locale, 'exportYaml')}
+          </button>
+          <button
+            type="button"
+            onClick={exportJUnit}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-500" />
+            JUnit XML
           </button>
           <button
             type="button"
@@ -77,41 +165,71 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Export HTML Report
+            {t(locale, 'exportHtml')}
           </button>
         </div>
       </div>
 
       {summaries.length === 0 || results.length === 0 ? (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-10 text-center text-sm text-zinc-400">
-          Run a benchmark first to populate charts and regression analytics.
+        <div className="rounded-xl border pb-border pb-panel p-10 text-center text-sm pb-muted">
+          Run a benchmark first to populate charts, cost forecasting, and regression analytics.
         </div>
       ) : (
         <>
+          {/* Hero KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border pb-border pb-panel p-3.5">
+              <div className="text-[11px] pb-muted">Best Column Pass Rate</div>
+              <div className="text-2xl font-bold font-mono text-emerald-500 mt-1">{bestPass}%</div>
+            </div>
+            <div className="rounded-xl border pb-border pb-panel p-3.5">
+              <div className="text-[11px] pb-muted">Avg TTFT / Speed</div>
+              <div className="text-2xl font-bold font-mono text-sky-500 mt-1 flex items-baseline gap-1.5">
+                {avgTtft}ms
+                <span className="text-xs pb-muted font-normal">{avgTps} tok/s</span>
+              </div>
+            </div>
+            <div className="rounded-xl border pb-border pb-panel p-3.5">
+              <div className="text-[11px] pb-muted">Cells Evaluated</div>
+              <div className="text-2xl font-bold font-mono pb-text mt-1">
+                {results.filter((r) => !r.streaming).length}
+              </div>
+            </div>
+            <div className="rounded-xl border pb-border pb-panel p-3.5">
+              <div className="text-[11px] pb-muted">Total Run Spend</div>
+              <div className="text-2xl font-bold font-mono text-amber-500 mt-1">
+                {formatUsd(totalRunCost)}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Quality vs Pass Rate Chart */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Pass Rate & Weighted Score by Variant
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                Pass Rate & Weighted Score by Variant × Model
               </h4>
               <div className="space-y-3.5">
                 {summaries.map((s) => (
-                  <div key={s.variantId} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-zinc-200">{s.variantName}</span>
-                      <span className="font-mono text-zinc-400">
-                        Pass <strong className="text-emerald-400">{s.passRate}%</strong> · Score{' '}
-                        <strong className="text-indigo-300">{s.avgScore}</strong>
+                  <div key={s.columnKey} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-medium pb-text truncate">
+                        {s.variantName}{' '}
+                        <span className="font-mono text-[10px] pb-muted">({s.model})</span>
+                      </span>
+                      <span className="font-mono pb-muted shrink-0">
+                        Pass <strong className="text-emerald-500">{s.passRate}%</strong> · Score{' '}
+                        <strong className="text-indigo-400">{s.avgScore}</strong>
                       </span>
                     </div>
                     <div className="space-y-1">
-                      <div className="h-2.5 rounded-full bg-zinc-950 border border-zinc-800 overflow-hidden">
+                      <div className="h-2.5 rounded-full pb-code border pb-border overflow-hidden">
                         <div
                           className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400"
                           style={{ width: `${s.passRate}%` }}
                         />
                       </div>
-                      <div className="h-1.5 rounded-full bg-zinc-950 overflow-hidden">
+                      <div className="h-1.5 rounded-full pb-surface overflow-hidden">
                         <div
                           className="h-full rounded-full bg-indigo-500/80"
                           style={{ width: `${s.avgScore}%` }}
@@ -124,48 +242,62 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
 
             {/* Latency vs Quality SVG Scatter */}
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-sky-400" />
                   Latency vs. Quality Frontier
                 </h4>
-                <span className="text-[11px] text-zinc-500">Top-left = faster & higher quality</span>
+                <span className="text-[11px] pb-muted">Top-left = faster & better</span>
               </div>
-              <svg viewBox="0 0 420 200" className="w-full h-auto">
-                {/* Grid lines */}
+              <svg viewBox="0 0 430 210" className="w-full h-auto">
                 {[0, 25, 50, 75, 100].map((v) => {
-                  const y = 170 - (v / 100) * 145;
+                  const y = 175 - (v / 100) * 145;
                   return (
                     <g key={v}>
-                      <line x1="42" y1={y} x2="404" y2={y} stroke="#27272a" strokeDasharray="3 3" />
-                      <text x="34" y={y + 4} textAnchor="end" fill="#71717a" fontSize="10" fontFamily="monospace">
+                      <line
+                        x1="42"
+                        y1={y}
+                        x2="412"
+                        y2={y}
+                        stroke="var(--pb-grid)"
+                        strokeDasharray="3 3"
+                      />
+                      <text
+                        x="34"
+                        y={y + 4}
+                        textAnchor="end"
+                        fill="var(--pb-muted)"
+                        fontSize="10"
+                        fontFamily="monospace"
+                      >
                         {v}
                       </text>
                     </g>
                   );
                 })}
-                <line x1="42" y1="170" x2="404" y2="170" stroke="#3f3f46" />
-                <line x1="42" y1="25" x2="42" y2="170" stroke="#3f3f46" />
-                <text x="223" y="193" textAnchor="middle" fill="#71717a" fontSize="10">
+                <line x1="42" y1="175" x2="412" y2="175" stroke="var(--pb-border)" />
+                <line x1="42" y1="25" x2="42" y2="175" stroke="var(--pb-border)" />
+                <text x="227" y="200" textAnchor="middle" fill="var(--pb-muted)" fontSize="10">
                   Avg Latency (ms)
                 </text>
 
                 {summaries.map((s, idx) => {
-                  const x = 52 + (s.avgLatencyMs / maxLatency) * 310;
-                  const y = 170 - (s.avgScore / 100) * 145;
-                  const colors = ['#f43f5e', '#f59e0b', '#34d399', '#818cf8', '#38bdf8'];
+                  const x = 56 + (s.avgLatencyMs / maxLatency) * 326;
+                  const y = 175 - (s.avgScore / 100) * 145;
+                  const colors = ['#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#0ea5e9', '#a855f7'];
                   const fill = colors[idx % colors.length];
-                  const labelOnLeft = x > 280;
-                  const yOffset = idx % 2 === 0 ? -10 : 15;
+                  const labelOnLeft = x > 265;
+                  const yOffset = idx % 2 === 0 ? -11 : 16;
                   return (
-                    <g key={s.variantId}>
-                      <circle cx={x} cy={y} r="8" fill={fill} fillOpacity="0.22" />
+                    <g key={s.columnKey}>
+                      <circle cx={x} cy={y} r="8.5" fill={fill} fillOpacity="0.2" />
                       <circle cx={x} cy={y} r="4.5" fill={fill} />
                       <text
                         x={labelOnLeft ? x - 10 : x + 10}
-                        y={Math.max(16, Math.min(164, y + yOffset))}
+                        y={Math.max(16, Math.min(168, y + yOffset))}
                         textAnchor={labelOnLeft ? 'end' : 'start'}
-                        fill="#e4e4e7"
+                        fill="var(--pb-text)"
                         fontSize="10.5"
                         fontWeight="600"
                       >
@@ -178,74 +310,173 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
-          {/* Token & Cost Breakdown + Markdown Preview */}
+          {/* Interactive Production Cost Forecaster + Failure Bottleneck Heatmap */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Token & Cost Efficiency
-              </h4>
-              <div className="space-y-3">
-                {summaries.map((s) => (
-                  <div
-                    key={s.variantId}
-                    className="rounded-lg border border-zinc-800/80 bg-zinc-950/70 p-3 space-y-2"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-zinc-200">{s.variantName}</span>
-                      <span className="font-mono text-amber-300">{formatUsd(s.totalCostUsd)}</span>
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
+                  <Calculator className="w-3.5 h-3.5 text-amber-400" />
+                  {t(locale, 'costForecaster')}
+                </h4>
+                <span className="text-xs font-mono font-semibold text-indigo-400">
+                  {monthlyVolumeK >= 1000
+                    ? `${(monthlyVolumeK / 1000).toFixed(1)}M`
+                    : `${monthlyVolumeK}K`}{' '}
+                  req/mo
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3 text-xs pb-muted">
+                <span className="whitespace-nowrap">{t(locale, 'monthlyCalls')}</span>
+                <input
+                  type="range"
+                  min="10"
+                  max="5000"
+                  step="10"
+                  value={monthlyVolumeK}
+                  onChange={(e) => setMonthlyVolumeK(Number(e.target.value))}
+                  className="flex-1 accent-indigo-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-2.5">
+                {summaries.map((s) => {
+                  const projected = (s.costPer100kUsd / 100) * monthlyVolumeK;
+                  const maxProj = Math.max(
+                    1,
+                    ...summaries.map((x) => (x.costPer100kUsd / 100) * monthlyVolumeK)
+                  );
+                  return (
+                    <div
+                      key={s.columnKey}
+                      className="rounded-lg border pb-border-subtle pb-code p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium pb-text truncate">
+                          {s.variantName} <span className="font-mono text-[10px] pb-muted">· {s.model}</span>
+                        </span>
+                        <span className="font-mono font-bold text-amber-500 shrink-0">
+                          ${projected < 1 ? projected.toFixed(2) : projected.toFixed(0)}/mo
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full pb-surface overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-amber-500/80"
+                          style={{ width: `${Math.max(4, (projected / maxProj) * 100)}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between text-[10px] font-mono pb-muted">
+                        <span>Avg {s.avgTokens} tok/call</span>
+                        <span>P95 {s.p95LatencyMs}ms</span>
+                      </div>
                     </div>
-                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-                      <div
-                        className="h-full bg-amber-400/80 rounded-full"
-                        style={{ width: `${(s.avgTokens / maxTokens) * 100}%` }}
-                      />
-                    </div>
-                    <div className="flex justify-between text-[11px] font-mono text-zinc-500">
-                      <span>Avg {s.avgTokens} tokens / call</span>
-                      <span>P95 Latency {s.p95LatencyMs}ms</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2.5">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-zinc-400" />
-                GitHub PR Markdown Preview
+            {/* Assertion Failure Bottlenecks */}
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
+              <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                {t(locale, 'failureHeatmap')}
               </h4>
-              <pre className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono-code text-[11px] leading-relaxed text-zinc-300 overflow-x-auto max-h-60 overflow-y-auto">
-                {mdReport}
-              </pre>
+
+              {failureStats.length === 0 ? (
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-4 text-xs text-emerald-500">
+                  Zero assertion failures across the entire run!
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {failureStats.map((fs) => {
+                    const failPct = Math.round((fs.failed / fs.total) * 100);
+                    return (
+                      <div key={`${fs.type}:${fs.label}`} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="pb-text-soft truncate">
+                            <span className="px-1.5 py-0.5 rounded pb-surface border pb-border font-mono text-[10px] text-rose-400 mr-1.5">
+                              {fs.type}
+                            </span>
+                            {fs.label}
+                          </span>
+                          <span className="font-mono text-rose-500 shrink-0">
+                            {fs.failed}/{fs.total} ({failPct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full pb-code overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-rose-600 to-rose-400"
+                            style={{ width: `${failPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="pt-3 border-t pb-border space-y-2">
+                <h5 className="text-[11px] font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
+                  <FileText className="w-3 h-3" />
+                  GitHub PR Markdown Preview
+                </h5>
+                <pre className="rounded-lg border pb-border pb-code p-2.5 font-mono-code text-[10.5px] leading-relaxed pb-text-soft overflow-x-auto max-h-40 overflow-y-auto">
+                  {mdReport}
+                </pre>
+              </div>
             </div>
           </div>
 
-          {/* Run History */}
+          {/* Run History with Restore & Pin Baseline */}
           {history.length > 0 && (
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2.5">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-2.5">
+              <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
                 <FileCode2 className="w-3.5 h-3.5" />
-                Recent Local Runs ({history.length})
+                {t(locale, 'runHistory')} ({history.length})
               </h4>
-              <div className="divide-y divide-zinc-800/80 text-xs">
-                {history.slice(0, 6).map((run) => {
+              <div className="divide-y pb-border-subtle text-xs">
+                {history.slice(0, 8).map((run) => {
                   const top = run.summaries.reduce(
                     (best, cur) => (cur.passRate > best.passRate ? cur : best),
                     run.summaries[0]
                   );
+                  const isPinned = pinnedBaselineId === run.id;
                   return (
-                    <div key={run.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div key={run.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-medium text-zinc-200">{run.suiteName}</span>
-                        <span className="text-zinc-500 ml-2 font-mono">{run.model}</span>
+                        <span className="font-medium pb-text">{run.suiteName}</span>
+                        <span className="pb-muted ml-2 font-mono text-[11px]">
+                          {run.models.join(', ')} · {run.repeatCount}×
+                        </span>
+                        {isPinned && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-semibold">
+                            BASELINE
+                          </span>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3 font-mono text-[11px]">
-                        <span className="text-emerald-400">
+                      <div className="flex items-center gap-2 font-mono text-[11px]">
+                        <span className="text-emerald-500">
                           Top: {top?.variantName} ({top?.passRate}%)
                         </span>
-                        <span className="text-zinc-500">
+                        <span className="pb-muted">
                           {new Date(run.finishedAt).toLocaleTimeString()}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => onRestoreRun(run)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border pb-border pb-surface hover:border-indigo-500/50 pb-text-soft cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          {t(locale, 'restoreRun')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPinHistoryRun(run)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border pb-border pb-surface hover:border-amber-500/50 text-amber-500 cursor-pointer"
+                        >
+                          <Pin className="w-3 h-3" />
+                          {t(locale, 'useAsBaseline')}
+                        </button>
                       </div>
                     </div>
                   );

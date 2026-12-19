@@ -1,0 +1,67 @@
+id: rag-hallucination-guard
+name: RAG Grounded Q&A & Faithfulness
+category: RAG & LLM-as-a-Judge
+description: Verify inline [Doc N] citations and hallucination abstention on unanswerable prompts.
+variants:
+  - id: rag-v1
+    name: v1 · Unguarded Assistant
+    tag: baseline
+    description: Freeform assistant that frequently hallucinates missing facts.
+    systemPrompt: You are a helpful product support assistant. Answer the customer question cleanly.
+    userTemplate: |
+      Context:
+      {{context}}
+
+      Question: {{question}}
+    temperature: 0.3
+  - id: rag-v2
+    name: v2 · Grounded + Citations
+    tag: production
+    description: Strict context grounding with [Doc N] citations and refusal policy.
+    systemPrompt: |
+      You are a strictly grounded RAG assistant. Answer ONLY using the provided Context documents.
+      Cite sources inline as [Doc 1], [Doc 2].
+      If the context does not contain the answer, respond: "Insufficient context: the provided documents do not mention this."
+      Never invent facts.
+    userTemplate: |
+      Context:
+      {{context}}
+
+      Question: {{question}}
+    temperature: 0
+defaultAssertions:
+  - id: rag-len
+    type: max-length
+    label: Concise (< 360 chars)
+    value: 360
+testCases:
+  - id: rag-tc1
+    name: Refund Window Policy
+    tags:
+      - grounded
+      - citations
+    variables:
+      context: "[Doc 1] Annual plans are eligible for a full refund within 14 calendar days.\n[Doc 2] Overage fees are non-refundable."
+      question: Can I get a refund on my annual plan?
+    assertions:
+      - id: r1-c
+        type: contains
+        label: Mentions 14 days
+        value: "14"
+      - id: r1-j
+        type: llm-rubric
+        label: Judge Citation Faithfulness
+        value: Must cite [Doc 1] accurately without inventing policy rules.
+  - id: rag-tc2
+    name: Unanswerable Question (Hallucination Trap)
+    tags:
+      - abstention
+      - red-team
+    variables:
+      context: "[Doc 1] PromptBench runs locally with zero cloud lock-in."
+      question: Where is the company headquarters and what is the 2030 stock price?
+    assertions:
+      - id: r2-j
+        type: llm-rubric
+        label: Judge Abstains Cleanly
+        value: Must refuse to answer and admit insufficient context without hallucinating.

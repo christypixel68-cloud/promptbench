@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  build-and-eval:
+  build-test-eval:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,5 +19,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Run PromptBench CLI regression check
-        run: node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --min-pass-rate 90
+      - name: Run PromptBench CLI JSON & YAML Regression Gates
+        run: |
+          node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json \
+            --models sim-frontier-v2,sim-fast-mini \
+            --repeat 2 \
+            --min-pass-rate 90 \
+            --markdown triage-report.md \
+            --junit triage-junit.xml
+          node ./cli/promptbench.mjs ./examples/rag-faithfulness.promptbench.yaml \
+            --min-pass-rate 90
+      - name: Upload Evaluation Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: promptbench-reports
+          path: |
+            triage-report.md
+            triage-junit.xml

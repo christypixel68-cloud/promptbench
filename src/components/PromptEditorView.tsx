@@ -2,24 +2,37 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  CheckCircle2,
   Copy,
   GitCompare,
   Info,
+  Play,
   Plus,
   Sparkles,
   Trash2,
+  XCircle,
 } from 'lucide-react';
-import type { EvalSuite, PromptVariant } from '../types';
-import { extractTemplateVariables, lintPromptVariant } from '../engine/template';
-import { estimateTokens } from '../engine/tokens';
+import { t } from '../i18n';
+import type { EvalSuite, Locale, PromptVariant, ProviderConfig } from '../types';
+import { evaluateAllAssertionsAsync } from '../engine/assertions';
+import { invokeProvider } from '../engine/providers';
+import { extractTemplateVariables, lintPromptVariant, renderTemplate } from '../engine/template';
+import { estimateCostUsd, estimateTokens } from '../engine/tokens';
 import { DiffView } from './DiffView';
 
 interface PromptEditorViewProps {
+  locale: Locale;
   suite: EvalSuite;
+  primaryProvider: ProviderConfig;
   onUpdateSuite: (suite: EvalSuite) => void;
 }
 
-export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpdateSuite }) => {
+export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
+  locale,
+  suite,
+  primaryProvider,
+  onUpdateSuite,
+}) => {
   const [selectedId, setSelectedId] = useState<string>(suite.variants[0]?.id ?? '');
   const [compareMode, setCompareMode] = useState(false);
   const [compareLeftId, setCompareLeftId] = useState<string>(suite.variants[0]?.id ?? '');
@@ -27,8 +40,19 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
     suite.variants[suite.variants.length - 1]?.id ?? suite.variants[0]?.id ?? ''
   );
 
-  const selected =
-    suite.variants.find((v) => v.id === selectedId) ?? suite.variants[0];
+  // Quick single-case sandbox state
+  const [sandboxCaseId, setSandboxCaseId] = useState<string>(suite.testCases[0]?.id ?? '');
+  const [sandboxRunning, setSandboxRunning] = useState(false);
+  const [sandboxResult, setSandboxResult] = useState<{
+    output: string;
+    passed: boolean;
+    score: number;
+    latencyMs: number;
+    error?: string;
+  } | null>(null);
+
+  const selected = suite.variants.find((v) => v.id === selectedId) ?? suite.variants[0];
+  const sandboxCase = suite.testCases.find((tc) => tc.id === sandboxCaseId) ?? suite.testCases[0];
 
   const lintIssues = useMemo(
     () => (selected ? lintPromptVariant(selected, suite.testCases) : []),
@@ -85,8 +109,53 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
     if (selectedId === id) setSelectedId(remaining[0].id);
   };
 
+  const runSandboxTest = async () => {
+    if (!selected || !sandboxCase || sandboxRunning) return;
+    setSandboxRunning(true);
+    setSandboxResult(null);
+    try {
+      const renderedSystem = renderTemplate(selected.systemPrompt, sandboxCase.variables);
+      const renderedUser = renderTemplate(selected.userTemplate, sandboxCase.variables);
+      const res = await invokeProvider({
+        provider: primaryProvider,
+        systemPrompt: renderedSystem,
+        userPrompt: renderedUser,
+        temperature: selected.temperature,
+      });
+      const cost = estimateCostUsd(
+        primaryProvider.model,
+        res.promptTokens,
+        res.completionTokens,
+        primaryProvider.kind
+      );
+      const rules = [...suite.defaultAssertions, ...sandboxCase.assertions];
+      const evalRes = await evaluateAllAssertionsAsync(rules, res.output, {
+        latencyMs: res.latencyMs,
+        estimatedCostUsd: cost,
+        referenceOutput: sandboxCase.referenceOutput,
+      });
+      setSandboxResult({
+        output: res.output,
+        passed: evalRes.passed,
+        score: evalRes.score,
+        latencyMs: res.latencyMs,
+      });
+    } catch (err) {
+      setSandboxResult({
+        output: '',
+        passed: false,
+        score: 0,
+        latencyMs: 0,
+        error: (err as Error).message,
+      });
+    } finally {
+      setSandboxRunning(false);
+    }
+  };
+
   const leftVar = suite.variants.find((v) => v.id === compareLeftId) ?? suite.variants[0];
-  const rightVar = suite.variants.find((v) => v.id === compareRightId) ?? suite.variants[suite.variants.length - 1];
+  const rightVar =
+    suite.variants.find((v) => v.id === compareRightId) ?? suite.variants[suite.variants.length - 1];
 
   return (
     <div className="space-y-4">
@@ -102,15 +171,16 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                 onClick={() => {
                   setCompareMode(false);
                   setSelectedId(v.id);
+                  setSandboxResult(null);
                 }}
                 className={`group flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
                   active
-                    ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200 shadow-sm shadow-indigo-500/10'
-                    : 'bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                    ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-400 shadow-sm'
+                    : 'pb-panel pb-border pb-text-soft hover:border-indigo-500/40'
                 }`}
               >
                 <span>{v.name}</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] bg-zinc-800 text-zinc-400 uppercase tracking-wide">
+                <span className="px-1.5 py-0.5 rounded text-[10px] pb-surface pb-muted uppercase tracking-wide">
                   {v.tag}
                 </span>
               </button>
@@ -119,10 +189,10 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
           <button
             type="button"
             onClick={() => addVariant()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-dashed border-zinc-700 text-zinc-400 hover:text-zinc-100 hover:border-zinc-500 transition cursor-pointer"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-dashed pb-border pb-muted hover:text-indigo-400 hover:border-indigo-500/50 transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            New Variant
+            {t(locale, 'newVariant')}
           </button>
         </div>
 
@@ -131,24 +201,24 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
           onClick={() => setCompareMode((m) => !m)}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
             compareMode
-              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-              : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+              ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-500'
+              : 'pb-panel pb-border pb-text-soft hover:border-indigo-500/40'
           }`}
         >
           <GitCompare className="w-3.5 h-3.5" />
-          {compareMode ? 'Back to Editor' : 'Prompt Version Diff'}
+          {compareMode ? t(locale, 'promptEditor') : t(locale, 'promptDiff')}
         </button>
       </div>
 
       {compareMode && leftVar && rightVar ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl border border-zinc-800 bg-zinc-900/60 text-xs">
-            <label className="flex items-center gap-2 text-zinc-400">
+          <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl border pb-border pb-panel text-xs">
+            <label className="flex items-center gap-2 pb-muted">
               Baseline
               <select
                 value={leftVar.id}
                 onChange={(e) => setCompareLeftId(e.target.value)}
-                className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-200"
+                className="px-2.5 py-1 rounded-md pb-code border pb-border pb-text"
               >
                 {suite.variants.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -157,13 +227,13 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                 ))}
               </select>
             </label>
-            <span className="text-zinc-600">vs</span>
-            <label className="flex items-center gap-2 text-zinc-400">
+            <span className="pb-muted">vs</span>
+            <label className="flex items-center gap-2 pb-muted">
               Candidate
               <select
                 value={rightVar.id}
                 onChange={(e) => setCompareRightId(e.target.value)}
-                className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-zinc-200"
+                className="px-2.5 py-1 rounded-md pb-code border pb-border pb-text"
               >
                 {suite.variants.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -174,8 +244,8 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
             </label>
           </div>
 
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
               System Prompt Diff
             </h4>
             <DiffView
@@ -187,8 +257,8 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
             />
           </div>
 
-          <div className="space-y-3">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
               User Template Diff
             </h4>
             <DiffView
@@ -203,24 +273,24 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
       ) : selected ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Left 2 cols: Prompt Form */}
-          <div className="lg:col-span-2 space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800/80">
+          <div className="lg:col-span-2 space-y-4 rounded-xl border pb-border pb-panel p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b pb-border">
               <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                 <input
                   type="text"
                   value={selected.name}
                   onChange={(e) => updateVariant({ name: e.target.value })}
-                  className="px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-sm font-semibold text-zinc-100 focus:outline-none focus:border-indigo-500 min-w-[180px]"
+                  className="px-2.5 py-1 rounded-md pb-code border pb-border text-sm font-semibold pb-text focus:outline-none focus:border-indigo-500 min-w-[180px]"
                   placeholder="Variant Name"
                 />
                 <input
                   type="text"
                   value={selected.tag}
                   onChange={(e) => updateVariant({ tag: e.target.value })}
-                  className="w-28 px-2 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 focus:outline-none focus:border-indigo-500"
+                  className="w-28 px-2 py-1 rounded-md pb-code border pb-border text-xs pb-text-soft focus:outline-none focus:border-indigo-500"
                   placeholder="tag"
                 />
-                <label className="flex items-center gap-1.5 text-xs text-zinc-400 ml-auto">
+                <label className="flex items-center gap-1.5 text-xs pb-muted ml-auto">
                   Temp
                   <input
                     type="number"
@@ -229,7 +299,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                     step="0.1"
                     value={selected.temperature ?? 0.2}
                     onChange={(e) => updateVariant({ temperature: parseFloat(e.target.value) || 0 })}
-                    className="w-16 px-2 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 font-mono"
+                    className="w-16 px-2 py-1 rounded-md pb-code border pb-border text-xs pb-text font-mono"
                   />
                 </label>
               </div>
@@ -238,7 +308,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                   type="button"
                   onClick={() => addVariant(selected)}
                   title="Clone variant"
-                  className="p-1.5 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-100 hover:border-zinc-700 cursor-pointer"
+                  className="p-1.5 rounded-md border pb-border pb-code pb-muted hover:text-indigo-400 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
@@ -247,7 +317,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                   disabled={suite.variants.length <= 1}
                   onClick={() => deleteVariant(selected.id)}
                   title="Delete variant"
-                  className="p-1.5 rounded-md border border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-rose-400 hover:border-rose-500/40 disabled:opacity-35 cursor-pointer"
+                  className="p-1.5 rounded-md border pb-border pb-code pb-muted hover:text-rose-500 disabled:opacity-35 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -256,75 +326,124 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <label className="font-medium text-zinc-300">System Prompt</label>
-                <span className="font-mono text-zinc-500">
-                  ~{estimateTokens(selected.systemPrompt)} tokens
-                </span>
+                <label className="font-medium pb-text-soft">System Prompt</label>
+                <span className="font-mono pb-muted">~{estimateTokens(selected.systemPrompt)} tokens</span>
               </div>
               <textarea
-                rows={7}
+                rows={8}
                 value={selected.systemPrompt}
                 onChange={(e) => updateVariant({ systemPrompt: e.target.value })}
-                className="w-full rounded-lg bg-zinc-950 border border-zinc-800 p-3 font-mono-code text-xs leading-relaxed text-zinc-100 focus:outline-none focus:border-indigo-500 resize-y"
+                className="w-full rounded-lg pb-code border pb-border p-3 font-mono-code text-xs leading-relaxed pb-text focus:outline-none focus:border-indigo-500 resize-y"
                 placeholder="Define persona, strict JSON output schema, constraints, and few-shot examples..."
               />
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <label className="font-medium text-zinc-300">
-                  User Prompt Template <span className="text-zinc-500 font-normal">(use {"{{variable}}"})</span>
+                <label className="font-medium pb-text-soft">
+                  User Prompt Template <span className="pb-muted font-normal">(use {'{{variable}}'})</span>
                 </label>
-                <span className="font-mono text-zinc-500">
-                  ~{estimateTokens(selected.userTemplate)} tokens
-                </span>
+                <span className="font-mono pb-muted">~{estimateTokens(selected.userTemplate)} tokens</span>
               </div>
               <textarea
                 rows={4}
                 value={selected.userTemplate}
                 onChange={(e) => updateVariant({ userTemplate: e.target.value })}
-                className="w-full rounded-lg bg-zinc-950 border border-zinc-800 p-3 font-mono-code text-xs leading-relaxed text-zinc-100 focus:outline-none focus:border-indigo-500 resize-y"
+                className="w-full rounded-lg pb-code border pb-border p-3 font-mono-code text-xs leading-relaxed pb-text focus:outline-none focus:border-indigo-500 resize-y"
                 placeholder="Ticket: {{ticket}}"
               />
             </div>
           </div>
 
-          {/* Right Col: Prompt Linter & Token Inspector */}
+          {/* Right Col: Inspector, Linter & Quick Sandbox */}
           <div className="space-y-4">
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                <h3 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                  Template Inspector
+                  {t(locale, 'templateInspector')}
                 </h3>
-                <span className="text-xs font-mono text-indigo-300">~{tokenEst} tok/call</span>
+                <span className="text-xs font-mono text-indigo-400">~{tokenEst} tok/call</span>
               </div>
 
-              <div>
-                <div className="text-[11px] text-zinc-500 mb-1.5">Detected Variables</div>
-                {variables.length === 0 ? (
-                  <p className="text-xs text-zinc-500 italic">No {"{{variables}}"} detected.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {variables.map((v) => (
-                      <span
-                        key={v}
-                        className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 font-mono text-[11px] text-indigo-300"
-                      >
-                        {`{{${v}}}`}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {variables.length === 0 ? (
+                <p className="text-xs pb-muted italic">No {'{{variables}}'} detected.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {variables.map((v) => (
+                    <span
+                      key={v}
+                      className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 font-mono text-[11px] text-indigo-400"
+                    >
+                      {`{{${v}}}`}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2.5">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Prompt Linter ({lintIssues.length})
+            {/* Quick Single-Case Sandbox */}
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                  {t(locale, 'quickSandbox')}
+                </h3>
+                <span className="text-[10px] font-mono pb-muted">{primaryProvider.model}</span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={sandboxCase?.id ?? ''}
+                  onChange={(e) => setSandboxCaseId(e.target.value)}
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text"
+                >
+                  {suite.testCases.map((tc) => (
+                    <option key={tc.id} value={tc.id}>
+                      {tc.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={sandboxRunning}
+                  onClick={() => void runSandboxTest()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  {sandboxRunning ? '...' : 'Test'}
+                </button>
+              </div>
+
+              {sandboxResult && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        sandboxResult.passed ? 'text-emerald-500' : 'text-rose-500'
+                      }`}
+                    >
+                      {sandboxResult.passed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5" />
+                      )}
+                      {sandboxResult.passed ? 'PASS' : 'FAIL'} · {sandboxResult.score}/100
+                    </span>
+                    <span className="font-mono pb-muted">{sandboxResult.latencyMs}ms</span>
+                  </div>
+                  <pre className="rounded-lg border pb-border pb-code p-2.5 font-mono-code text-[11px] pb-text-soft whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                    {sandboxResult.error ? `ERROR: ${sandboxResult.error}` : sandboxResult.output}
+                  </pre>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-2.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                {t(locale, 'promptLinter')} ({lintIssues.length})
               </h3>
               {lintIssues.length === 0 ? (
-                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-500">
                   No issues found. Variables, structure, and guardrails look clean.
                 </div>
               ) : (
@@ -334,18 +453,18 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({ suite, onUpd
                       key={idx}
                       className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs ${
                         issue.severity === 'error'
-                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
                           : issue.severity === 'warning'
-                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                          : 'bg-sky-500/10 border-sky-500/25 text-sky-200'
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-500'
+                          : 'bg-sky-500/10 border-sky-500/25 text-sky-500'
                       }`}
                     >
                       {issue.severity === 'error' ? (
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-rose-400" />
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       ) : issue.severity === 'warning' ? (
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       ) : (
-                        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-400" />
+                        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                       )}
                       <span>{issue.message}</span>
                     </div>

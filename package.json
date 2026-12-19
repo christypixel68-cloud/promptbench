@@ -1,15 +1,17 @@
 {
   "name": "promptbench",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": false,
   "type": "module",
-  "description": "Local-First AI Prompt Evaluation, Diff & Regression Workbench (Web Studio + CLI)",
+  "description": "Local-First AI Prompt Evaluation, Multi-Model Arena, Diff & Regression Workbench (Web Studio + CLI)",
   "keywords": [
     "llm",
     "prompt-engineering",
     "evaluation",
+    "llm-evals",
     "benchmark",
     "ai-testing",
+    "llm-as-a-judge",
     "openai",
     "gemini",
     "anthropic",
@@ -26,7 +28,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "eval": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json"
+    "eval": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json",
+    "eval:yaml": "node ./cli/promptbench.mjs ./examples/rag-faithfulness.promptbench.yaml --min-pass-rate 90",
+    "eval:arena": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --models sim-frontier-v2,sim-fast-mini --repeat 3"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
