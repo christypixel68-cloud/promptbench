@@ -9,6 +9,7 @@ import {
   FlaskConical,
   FolderPlus,
   Globe,
+  HelpCircle,
   LayoutGrid,
   Moon,
   Play,
@@ -40,6 +41,7 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { DatasetView } from './components/DatasetView';
 import { MatrixView } from './components/MatrixView';
+import { OnboardingTour } from './components/OnboardingTour';
 import { OptimizeModal } from './components/OptimizeModal';
 import { PromptEditorView } from './components/PromptEditorView';
 import { ProvidersModal } from './components/ProvidersModal';
@@ -52,6 +54,7 @@ const STORAGE_PROVIDERS = 'promptbench_providers_v2';
 const STORAGE_HISTORY = 'promptbench_history_v2';
 const STORAGE_THEME = 'promptbench_theme_v2';
 const STORAGE_LOCALE = 'promptbench_locale_v2';
+const STORAGE_TOUR_SEEN = 'promptbench_tour_seen_v2';
 
 function loadStored<T>(key: string, fallback: T): T {
   try {
@@ -82,6 +85,7 @@ export function App() {
 
   const [showProvidersModal, setShowProvidersModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showTour, setShowTour] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [resultsBySuite, setResultsBySuite] = useState<Record<string, CellEvalResult[]>>({});
@@ -249,12 +253,29 @@ export function App() {
     pushToast('info', t(locale, 'toastStopped'));
   };
 
-  // Auto-run default suite on mount
+  // Auto-run default suite on mount & launch guided tour once for first-time visitors
   useEffect(() => {
     if (initialAutoRanRef.current) return;
     initialAutoRanRef.current = true;
-    void runSuiteNow();
+    void runSuiteNow().then(() => {
+      try {
+        if (!localStorage.getItem(STORAGE_TOUR_SEEN)) {
+          setShowTour(true);
+        }
+      } catch {
+        // ignore
+      }
+    });
   }, [runSuiteNow]);
+
+  const handleCloseTour = useCallback(() => {
+    setShowTour(false);
+    try {
+      localStorage.setItem(STORAGE_TOUR_SEEN, '1');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Global keyboard shortcuts: Ctrl+Enter (run) and Ctrl+K (command palette)
   useEffect(() => {
@@ -431,6 +452,7 @@ export function App() {
   const paletteActions: PaletteAction[] = useMemo(
     () => [
       { id: 'run', group: t(locale, 'cmdGroupEval'), label: t(locale, 'cmdRunSuite'), shortcut: 'Ctrl↵', onSelect: () => void runSuiteNow() },
+      { id: 'tour', group: t(locale, 'cmdGroupView'), label: t(locale, 'cmdStartTour'), onSelect: () => setShowTour(true) },
       { id: 'opt', group: t(locale, 'cmdGroupAi'), label: t(locale, 'cmdAutoOpt'), onSelect: () => void handleAutoOptimize() },
       { id: 'models', group: t(locale, 'cmdGroupConfig'), label: t(locale, 'cmdOpenModels'), onSelect: () => setShowProvidersModal(true) },
       { id: 'theme', group: t(locale, 'cmdGroupView'), label: theme === 'dark' ? t(locale, 'cmdSwitchLight') : t(locale, 'cmdSwitchDark'), onSelect: () => setTheme((x) => (x === 'dark' ? 'light' : 'dark')) },
@@ -470,7 +492,7 @@ export function App() {
           </div>
         </div>
 
-        <div className="p-3 flex-1 overflow-y-auto space-y-4">
+        <div data-tour="suites" className="p-3 flex-1 overflow-y-auto space-y-4">
           <div>
             <div className="flex items-center justify-between px-2 mb-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider pb-muted">
@@ -586,6 +608,17 @@ export function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {/* Guided Tour trigger */}
+              <button
+                type="button"
+                onClick={() => setShowTour(true)}
+                title={t(locale, 'tourTooltip')}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/40 text-[11px] font-medium pb-text-soft cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden sm:inline">{t(locale, 'tourBtnLabel')}</span>
+              </button>
+
               {/* Command Palette trigger */}
               <button
                 type="button"
@@ -618,34 +651,35 @@ export function App() {
                 {locale === 'en' ? '中文' : 'EN'}
               </button>
 
-              {/* Repeat Consistency selector */}
-              <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border pb-border pb-surface text-xs pb-text-soft">
-                <Repeat className="w-3 h-3 pb-muted" />
-                <select
-                  value={repeatCount}
-                  onChange={(e) => setRepeatCount(Number(e.target.value))}
-                  title={t(locale, 'repeatTooltip')}
-                  className="bg-transparent text-xs font-mono pb-text focus:outline-none cursor-pointer"
-                >
-                  <option value={1}>1×</option>
-                  <option value={3}>3×</option>
-                  <option value={5}>5×</option>
-                </select>
-              </div>
+              {/* Repeat & Multi-Model controls */}
+              <div data-tour="models" className="inline-flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border pb-border pb-surface text-xs pb-text-soft">
+                  <Repeat className="w-3 h-3 pb-muted" />
+                  <select
+                    value={repeatCount}
+                    onChange={(e) => setRepeatCount(Number(e.target.value))}
+                    title={t(locale, 'repeatTooltip')}
+                    className="bg-transparent text-xs font-mono pb-text focus:outline-none cursor-pointer"
+                  >
+                    <option value={1}>1×</option>
+                    <option value={3}>3×</option>
+                    <option value={5}>5×</option>
+                  </select>
+                </div>
 
-              {/* Multi-Model Picker */}
-              <button
-                type="button"
-                onClick={() => setShowProvidersModal(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs pb-text transition cursor-pointer"
-              >
-                <Cpu className="w-3.5 h-3.5 text-emerald-500" />
-                <span className="max-w-[140px] truncate">
-                  {activeProviders.length > 1
-                    ? `${activeProviders.length} ${t(locale, 'arenaSuffix')}`
-                    : activeProviders[0].model}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProvidersModal(true)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs pb-text transition cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className="max-w-[140px] truncate">
+                    {activeProviders.length > 1
+                      ? `${activeProviders.length} ${t(locale, 'arenaSuffix')}`
+                      : activeProviders[0].model}
+                  </span>
+                </button>
+              </div>
 
               {running ? (
                 <button
@@ -681,6 +715,7 @@ export function App() {
                 <button
                   key={tab.key}
                   type="button"
+                  data-tour={`tab-${tab.key}`}
                   onClick={() => setActiveTab(tab.key)}
                   className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border-b-2 transition whitespace-nowrap cursor-pointer ${
                     isActive
@@ -792,6 +827,13 @@ export function App() {
         open={showPalette}
         actions={paletteActions}
         onClose={() => setShowPalette(false)}
+      />
+
+      <OnboardingTour
+        locale={locale}
+        open={showTour}
+        onSwitchTab={setActiveTab}
+        onClose={handleCloseTour}
       />
 
       <ToastStack toasts={toasts} />

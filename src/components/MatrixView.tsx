@@ -262,7 +262,10 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
       )}
 
       {/* Matrix Action & Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-xl border pb-border pb-panel">
+      <div
+        data-tour="matrix-toolbar"
+        className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 rounded-xl border pb-border pb-panel"
+      >
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
           <div className="relative flex-1 max-w-xs">
             <Search className="w-3.5 h-3.5 pb-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -332,6 +335,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
           {hasAnyFailure && !running && (
             <button
               type="button"
+              data-tour="auto-opt"
               disabled={optimizing}
               onClick={(e) => {
                 e.stopPropagation();

@@ -16,6 +16,29 @@ const EN = {
   themeTooltip: 'Toggle Dark / Light Theme',
   langTooltip: 'Switch Language (EN / 中文)',
   paletteTooltip: 'Open Command Palette (Ctrl+K)',
+  tourBtnLabel: 'Tour',
+  tourTooltip: 'Start Interactive Guided Tour',
+  cmdStartTour: 'Start Interactive Guided Tour',
+  tourStepOf: 'of',
+  tourSkip: 'Skip',
+  tourPrev: 'Back',
+  tourNext: 'Next',
+  tourFinish: 'Start Exploring',
+  tour1Title: 'Welcome to PromptBench',
+  tour1Body:
+    'A 100% local-first AI prompt evaluation studio. Switch between 5 curated benchmark suites here—or import/export Git-friendly JSON & YAML suites anytime.',
+  tour2Title: 'Multi-Model Arena & Repeat Consistency',
+  tour2Body:
+    'Use the zero-key Simulator for free, or connect OpenAI, Gemini, Claude, DeepSeek, and Ollama directly. Check multiple models to compare them side-by-side and set 3×/5× repeats to catch flaky outputs.',
+  tour3Title: 'Filter, Pin Golden Baseline & Inspect Diffs',
+  tour3Body:
+    'Click any matrix cell to inspect 13 assertion checks and compare outputs word-by-word. Pin any run as your Golden Baseline to automatically flag FIXED and REGRESSED cells.',
+  tour4Title: '1-Click Failure-Driven Auto-Optimizer',
+  tour4Body:
+    'Click "Auto-Optimize Failures" to synthesize a hardened prompt directly from failing assertions, review the word-level diff, and re-run to verify the pass-rate lift.',
+  tour5Title: 'Cost Forecaster, PR Reports & Ctrl+K',
+  tour5Body:
+    'Explore Analytics & Cost to forecast monthly API spend (10K–5M calls), copy a GitHub PR Markdown scorecard, or export HTML/YAML/JUnit reports. Press Ctrl+K anytime for the Command Palette!',
   commandPaletteHint: 'Cmd/Ctrl+K',
   tabMatrix: 'Eval Matrix',
   tabPrompts: 'Prompts & Diff',
@@ -238,6 +261,29 @@ const ZH: typeof EN = {
   themeTooltip: '切换深色 / 浅色主题',
   langTooltip: '切换界面语言（中文 / EN）',
   paletteTooltip: '打开全局命令面板 (Ctrl+K)',
+  tourBtnLabel: '引导',
+  tourTooltip: '开启交互式新手指引',
+  cmdStartTour: '开启交互式新手指引',
+  tourStepOf: '/',
+  tourSkip: '跳过指引',
+  tourPrev: '上一步',
+  tourNext: '下一步',
+  tourFinish: '开始使用',
+  tour1Title: '欢迎来到 PromptBench',
+  tour1Body:
+    '这是一个 100% 本地优先的 AI Prompt 评测工坊。左侧内置了 5 套典型评测集（工单 JSON 抽取、RAG 防幻觉、安全 SQL 等），也支持导入导出 Git 友好的 JSON / YAML 套件。',
+  tour2Title: '多模型横向竞技与稳定性采样',
+  tour2Body:
+    '零 API Key 即可用本地模拟器体验，也可直连 OpenAI、Gemini、Claude、DeepSeek 或本地 Ollama。支持同时勾选多个模型并排 PK，并设置 3×/5× 重复采样测出模型波动。',
+  tour3Title: '筛选结果、锁定黄金基线与查看 Diff',
+  tour3Body:
+    '点击下方矩阵中任意单元格，即可查看 13 种断言的逐项成败并与任意列做词级输出 Diff；点「设为黄金基线」后，后续重跑会自动标出已修复与回归项。',
+  tour4Title: '失败驱动：一键自动优化 Prompt',
+  tour4Body:
+    '点击紫色的「一键优化失败 Prompt」，系统会自动诊断失败断言并生成加固版 Prompt 提案（带词级 Diff），一键确认即可重跑验证通过率飙升！',
+  tour5Title: '成本预测器、PR 报告与 Ctrl+K 快捷命令',
+  tour5Body:
+    '在「分析与成本」中可预测 1 万～500 万次调用的月度费用、排查失败热点，并一键复制 GitHub PR 成绩单或导出 HTML / YAML / JUnit 报告。随时按 Ctrl+K 呼出全局命令面板！',
   commandPaletteHint: 'Ctrl+K 命令',
   tabMatrix: '评测矩阵',
   tabPrompts: 'Prompt 与 Diff',
