@@ -1,0 +1,97 @@
+{
+  "id": "support-triage-json",
+  "name": "Support Ticket JSON Triage",
+  "category": "Structured Extraction",
+  "description": "CI-ready example suite for PromptBench CLI and Web Studio.",
+  "variants": [
+    {
+      "id": "v1-baseline",
+      "name": "v1 · Baseline",
+      "tag": "baseline",
+      "description": "Casual prompt without strict JSON constraints.",
+      "systemPrompt": "You are a helpful customer support assistant. Analyze the incoming ticket and tell us its category, priority, and sentiment.",
+      "userTemplate": "Ticket: {{ticket}}\nCustomer Tier: {{tier}}",
+      "temperature": 0.3,
+      "createdAt": "2026-12-19T09:00:00Z"
+    },
+    {
+      "id": "v2-schema",
+      "name": "v2 · Schema Guided",
+      "tag": "candidate",
+      "description": "Specifies JSON keys without forbidding markdown fences.",
+      "systemPrompt": "You are a support triage classifier. Return JSON with keys: category, priority, sentiment, confidence, summary.",
+      "userTemplate": "Ticket: {{ticket}}\nCustomer Tier: {{tier}}",
+      "temperature": 0.1,
+      "createdAt": "2026-12-19T09:15:00Z"
+    },
+    {
+      "id": "v3-strict-concise",
+      "name": "v3 · Strict Few-Shot",
+      "tag": "production",
+      "description": "Strict raw JSON only with explicit schema and concise budget.",
+      "systemPrompt": "You are a strict support ticket triage engine. Return valid JSON only (no markdown fences). Keys: category, priority, sentiment, confidence, requires_escalation, summary.",
+      "userTemplate": "Ticket: {{ticket}}\nCustomer Tier: {{tier}}",
+      "temperature": 0,
+      "createdAt": "2026-12-19T09:30:00Z"
+    }
+  ],
+  "defaultAssertions": [
+    { "id": "a-json", "type": "json-valid", "label": "Valid JSON", "weight": 2 },
+    { "id": "a-nofence", "type": "not-contains", "label": "No markdown fence", "value": "```", "weight": 1 },
+    {
+      "id": "a-schema",
+      "type": "json-schema",
+      "label": "Matches Triage Schema",
+      "weight": 3,
+      "schema": {
+        "required": ["category", "priority", "sentiment", "confidence", "summary"],
+        "properties": {
+          "category": { "type": "string", "enum": ["billing", "bug", "feature_request", "account"] },
+          "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+          "sentiment": { "type": "string", "enum": ["positive", "neutral", "negative"] },
+          "confidence": { "type": "number", "min": 0, "max": 1 },
+          "summary": { "type": "string" }
+        }
+      }
+    }
+  ],
+  "testCases": [
+    {
+      "id": "tc-1",
+      "name": "Duplicate Charge Outrage",
+      "tags": ["billing", "urgent"],
+      "variables": {
+        "ticket": "I was charged twice on my credit card for our Enterprise renewal! Please refund immediately.",
+        "tier": "Enterprise"
+      },
+      "assertions": [
+        { "id": "c1", "type": "contains", "label": "Detects billing", "value": "billing" },
+        { "id": "c2", "type": "contains", "label": "Flags high priority", "value": "high" }
+      ]
+    },
+    {
+      "id": "tc-2",
+      "name": "Production 500 Outage",
+      "tags": ["bug", "p0"],
+      "variables": {
+        "ticket": "Our entire team gets a 500 error in production. Everything is down!",
+        "tier": "Pro"
+      },
+      "assertions": [
+        { "id": "c3", "type": "contains", "label": "Detects bug", "value": "bug" }
+      ]
+    },
+    {
+      "id": "tc-3",
+      "name": "Dark Mode Feature Request",
+      "tags": ["feature", "low"],
+      "variables": {
+        "ticket": "Love the dashboard! Would love a dark mode toggle on the roadmap.",
+        "tier": "Free"
+      },
+      "assertions": [
+        { "id": "c4", "type": "contains", "label": "Detects feature_request", "value": "feature_request" }
+      ]
+    }
+  ]
+}

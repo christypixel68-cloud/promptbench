@@ -1,0 +1,146 @@
+export type ProviderKind = 'simulator' | 'openai' | 'gemini' | 'anthropic' | 'ollama';
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  model: string;
+  apiKey?: string;
+  baseUrl?: string;
+  temperature: number;
+  maxTokens: number;
+  enabled: boolean;
+}
+
+export interface PromptVariant {
+  id: string;
+  name: string;
+  tag: string;
+  description: string;
+  systemPrompt: string;
+  userTemplate: string;
+  temperature?: number;
+  createdAt: string;
+}
+
+export type AssertionType =
+  | 'json-valid'
+  | 'json-schema'
+  | 'contains'
+  | 'not-contains'
+  | 'regex'
+  | 'max-length'
+  | 'min-length'
+  | 'latency-under'
+  | 'cost-under'
+  | 'similarity';
+
+export interface JsonSchemaSpec {
+  required?: string[];
+  properties?: Record<
+    string,
+    {
+      type: 'string' | 'number' | 'boolean' | 'array' | 'object';
+      enum?: Array<string | number | boolean>;
+      min?: number;
+      max?: number;
+    }
+  >;
+}
+
+export interface AssertionRule {
+  id: string;
+  type: AssertionType;
+  label?: string;
+  value?: string | number;
+  caseSensitive?: boolean;
+  schema?: JsonSchemaSpec;
+  weight?: number;
+}
+
+export interface TestCase {
+  id: string;
+  name: string;
+  tags: string[];
+  variables: Record<string, string>;
+  referenceOutput?: string;
+  assertions: AssertionRule[];
+}
+
+export interface EvalSuite {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  variants: PromptVariant[];
+  testCases: TestCase[];
+  defaultAssertions: AssertionRule[];
+}
+
+export interface AssertionOutcome {
+  ruleId: string;
+  type: AssertionType;
+  label: string;
+  passed: boolean;
+  score: number; // 0 to 100
+  message: string;
+}
+
+export interface CellEvalResult {
+  id: string;
+  suiteId: string;
+  variantId: string;
+  testCaseId: string;
+  providerId: string;
+  providerName: string;
+  model: string;
+  renderedSystem: string;
+  renderedUser: string;
+  output: string;
+  error?: string;
+  latencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  estimatedCostUsd: number;
+  assertions: AssertionOutcome[];
+  passed: boolean;
+  score: number; // 0 to 100 weighted average
+  timestamp: string;
+}
+
+export interface VariantSummary {
+  variantId: string;
+  variantName: string;
+  total: number;
+  passed: number;
+  failed: number;
+  passRate: number; // 0-100
+  avgScore: number; // 0-100
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  avgTokens: number;
+  totalCostUsd: number;
+}
+
+export interface EvalRunRecord {
+  id: string;
+  suiteId: string;
+  suiteName: string;
+  startedAt: string;
+  finishedAt: string;
+  providerName: string;
+  model: string;
+  results: CellEvalResult[];
+  summaries: VariantSummary[];
+}
+
+export interface LintIssue {
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  field: 'system' | 'user' | 'general';
+}
+
+export interface DiffSegment {
+  type: 'equal' | 'add' | 'remove';
+  text: string;
+}
