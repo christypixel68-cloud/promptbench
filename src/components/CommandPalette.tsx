@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Command, CornerDownLeft, Search } from 'lucide-react';
+import { t } from '../i18n';
+import type { Locale } from '../types';
 
 export interface PaletteAction {
   id: string;
@@ -10,12 +12,18 @@ export interface PaletteAction {
 }
 
 interface CommandPaletteProps {
+  locale: Locale;
   open: boolean;
   actions: PaletteAction[];
   onClose: () => void;
 }
 
-export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, onClose }) => {
+export const CommandPalette: React.FC<CommandPaletteProps> = ({
+  locale,
+  open,
+  actions,
+  onClose,
+}) => {
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -66,13 +74,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-start justify-center pt-[14vh] p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div
-        className="w-full max-w-lg rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-lg rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden">
         <div className="flex items-center gap-2.5 px-4 py-3 border-b pb-border">
           <Search className="w-4 h-4 pb-muted" />
           <input
@@ -80,7 +89,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type a command or jump to a suite..."
+            placeholder={t(locale, 'palettePlaceholder')}
             className="flex-1 bg-transparent text-sm pb-text focus:outline-none placeholder:text-zinc-500"
           />
           <kbd className="px-1.5 py-0.5 rounded text-[10px] font-mono pb-surface pb-muted border pb-border">
@@ -90,7 +99,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-1">
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs pb-muted">No matching commands.</div>
+            <div className="py-8 text-center text-xs pb-muted">{t(locale, 'paletteEmpty')}</div>
           ) : (
             filtered.map((item, idx) => (
               <button
@@ -128,9 +137,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
 
         <div className="px-4 py-2 border-t pb-border pb-surface flex items-center justify-between text-[10px] pb-muted">
           <span className="flex items-center gap-1">
-            <Command className="w-3 h-3" /> PromptBench Command Palette
+            <Command className="w-3 h-3" /> {t(locale, 'paletteFooterTitle')}
           </span>
-          <span>↑↓ navigate · ↵ select</span>
+          <span>{t(locale, 'paletteFooterNav')}</span>
         </div>
       </div>
     </div>

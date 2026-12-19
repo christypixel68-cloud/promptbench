@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Layers, Lock, Server, X } from 'lucide-react';
-import type { ProviderConfig } from '../types';
+import { t } from '../i18n';
+import type { Locale, ProviderConfig } from '../types';
 
 interface ProvidersModalProps {
+  locale: Locale;
   providers: ProviderConfig[];
   activeIds: string[];
   onToggleActive: (id: string) => void;
@@ -18,6 +20,7 @@ const OPENAI_PRESETS = [
 ];
 
 export const ProvidersModal: React.FC<ProvidersModalProps> = ({
+  locale,
   providers,
   activeIds,
   onToggleActive,
@@ -27,27 +30,35 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
   const [inspectId, setInspectId] = useState<string>(activeIds[0] ?? providers[0].id);
   const inspected = providers.find((p) => p.id === inspectId) ?? providers[0];
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const patchInspected = (patch: Partial<ProviderConfig>) => {
     onUpdate(providers.map((p) => (p.id === inspected.id ? { ...p, ...patch } : p)));
   };
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div
-        className="w-full max-w-3xl rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="w-full max-w-3xl rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b pb-border">
           <div className="flex items-center gap-2.5">
             <Server className="w-4 h-4 text-indigo-400" />
             <div>
-              <h2 className="text-sm font-semibold pb-text">Multi-Model Arena & Providers</h2>
+              <h2 className="text-sm font-semibold pb-text">{t(locale, 'providersModalTitle')}</h2>
               <p className="text-[11px] pb-muted">
-                Check multiple models to benchmark them side-by-side in the same evaluation matrix ({activeIds.length}{' '}
-                selected)
+                {t(locale, 'providersModalSub')}（{activeIds.length} {t(locale, 'selectedCountSuffix')}）
               </p>
             </div>
           </div>
@@ -61,11 +72,10 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 min-h-[380px]">
-          {/* Provider Checklist */}
           <div className="md:col-span-5 border-b md:border-b-0 md:border-r pb-border p-3 space-y-1.5 pb-surface">
             <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
               <Layers className="w-3 h-3" />
-              Active Arena Models
+              {t(locale, 'activeArenaModels')}
             </div>
             {providers.map((p) => {
               const isSelected = activeIds.includes(p.id);
@@ -86,11 +96,9 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
                       e.stopPropagation();
                       onToggleActive(p.id);
                     }}
-                    title={isSelected ? 'Remove from arena' : 'Include in arena'}
+                    title={isSelected ? t(locale, 'removeFromArena') : t(locale, 'includeInArena')}
                     className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-600 border-indigo-500 text-white'
-                        : 'pb-border pb-panel'
+                      isSelected ? 'bg-indigo-600 border-indigo-500 text-white' : 'pb-border pb-panel'
                     }`}
                   >
                     {isSelected && <Check className="w-3 h-3" />}
@@ -100,8 +108,8 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
                     <div className="text-[10px] font-mono pb-muted truncate">{p.model}</div>
                   </div>
                   {p.kind === 'simulator' && (
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-400">
-                      FREE
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-500">
+                      {t(locale, 'freeBadge')}
                     </span>
                   )}
                 </div>
@@ -109,19 +117,17 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
             })}
           </div>
 
-          {/* Active Provider Form */}
           <div className="md:col-span-7 p-5 space-y-4">
             <div className="flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-600 dark:text-emerald-200">
               <Lock className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
               <span>
-                <strong>Local-First Privacy:</strong> Keys are saved exclusively in browser{' '}
-                <code>localStorage</code> and sent directly to the model provider endpoint.
+                <strong>{t(locale, 'privacyNoticeTitle')}</strong> {t(locale, 'privacyNoticeBody')}
               </span>
             </div>
 
             {inspected.kind === 'openai' && (
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="pb-muted mr-1">Quick preset:</span>
+                <span className="pb-muted mr-1">{t(locale, 'quickPreset')}</span>
                 {OPENAI_PRESETS.map((pr) => (
                   <button
                     key={pr.label}
@@ -137,7 +143,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block pb-muted mb-1">Display Name</label>
+                <label className="block pb-muted mb-1">{t(locale, 'displayNameLabel')}</label>
                 <input
                   type="text"
                   value={inspected.name}
@@ -147,7 +153,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
               </div>
 
               <div>
-                <label className="block pb-muted mb-1">Model Identifier</label>
+                <label className="block pb-muted mb-1">{t(locale, 'modelIdLabel')}</label>
                 <input
                   type="text"
                   value={inspected.model}
@@ -158,7 +164,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
 
               {inspected.kind !== 'simulator' && (
                 <div>
-                  <label className="block pb-muted mb-1">Base URL</label>
+                  <label className="block pb-muted mb-1">{t(locale, 'baseUrlLabel')}</label>
                   <input
                     type="text"
                     value={inspected.baseUrl ?? ''}
@@ -171,7 +177,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
 
               {inspected.kind !== 'simulator' && inspected.kind !== 'ollama' && (
                 <div>
-                  <label className="block pb-muted mb-1">API Key</label>
+                  <label className="block pb-muted mb-1">{t(locale, 'apiKeyLabel')}</label>
                   <input
                     type="password"
                     value={inspected.apiKey ?? ''}
@@ -184,7 +190,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block pb-muted mb-1">Default Temperature</label>
+                  <label className="block pb-muted mb-1">{t(locale, 'defaultTempLabel')}</label>
                   <input
                     type="number"
                     min="0"
@@ -196,7 +202,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block pb-muted mb-1">Max Output Tokens</label>
+                  <label className="block pb-muted mb-1">{t(locale, 'maxOutputTokensLabel')}</label>
                   <input
                     type="number"
                     min="64"
@@ -216,7 +222,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
                 onClick={onClose}
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
               >
-                Save & Close
+                {t(locale, 'saveAndClose')}
               </button>
             </div>
           </div>

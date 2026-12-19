@@ -1,7 +1,10 @@
 import React, { useMemo } from 'react';
 import { computeDiff, diffStats } from '../engine/diff';
+import { t } from '../i18n';
+import type { Locale } from '../types';
 
 interface DiffViewProps {
+  locale?: Locale;
   leftTitle: string;
   rightTitle: string;
   leftText: string;
@@ -10,6 +13,7 @@ interface DiffViewProps {
 }
 
 export const DiffView: React.FC<DiffViewProps> = ({
+  locale = 'en',
   leftTitle,
   rightTitle,
   leftText,
@@ -18,6 +22,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 }) => {
   const segments = useMemo(() => computeDiff(leftText, rightText, mode), [leftText, rightText, mode]);
   const stats = useMemo(() => diffStats(segments), [segments]);
+  const unit = t(locale, 'diffChars');
 
   return (
     <div className="rounded-xl border pb-border pb-code overflow-hidden">
@@ -32,13 +37,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-3 font-mono text-[11px]">
-          <span className="text-emerald-500">+{stats.added} chars</span>
-          <span className="text-rose-500">-{stats.removed} chars</span>
+          <span className="text-emerald-500">+{stats.added} {unit}</span>
+          <span className="text-rose-500">-{stats.removed} {unit}</span>
         </div>
       </div>
       <div className="p-3.5 font-mono-code text-xs leading-relaxed whitespace-pre-wrap break-words max-h-80 overflow-y-auto">
         {segments.length === 0 ? (
-          <span className="pb-muted italic">No content to compare.</span>
+          <span className="pb-muted italic">{t(locale, 'noDiffContent')}</span>
         ) : (
           segments.map((seg, idx) => {
             if (seg.type === 'add') {

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { FileSpreadsheet, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { t } from '../i18n';
+import { getAssertionLabel, t } from '../i18n';
 import { parseCsvToTestCases } from '../engine/codecs';
 import type { AssertionRule, AssertionType, EvalSuite, Locale, TestCase } from '../types';
 
@@ -47,10 +47,11 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
     const meta = ASSERTION_TYPES.find((a) => a.value === type);
     const numericTypes: AssertionType[] = ['max-length', 'min-length', 'latency-under', 'cost-under', 'similarity'];
     const parsedVal = numericTypes.includes(type) ? Number(rawValue || 500) : rawValue;
+    const labelText = getAssertionLabel(locale, type);
     return {
       id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type,
-      label: `${meta?.label ?? type}${meta?.needsValue && rawValue ? `: ${String(parsedVal).slice(0, 32)}` : ''}`,
+      label: `${labelText}${meta?.needsValue && rawValue ? `: ${String(parsedVal).slice(0, 32)}` : ''}`,
       ...(meta?.needsValue ? { value: parsedVal } : {}),
       ...(type === 'json-schema'
         ? { schema: { required: ['summary'], properties: { summary: { type: 'string' } } } }
@@ -63,7 +64,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
     const rule = buildRule(newRuleType, newRuleValue);
     onUpdateSuite({ ...suite, defaultAssertions: [...suite.defaultAssertions, rule] });
     setNewRuleValue('');
-    onToast('success', `Added suite assertion: ${rule.label}`);
+    onToast('success', `${t(locale, 'toastAddedAssertion')} ${rule.label}`);
   };
 
   const removeSuiteAssertion = (id: string) => {
@@ -122,11 +123,11 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
     reader.onload = () => {
       const imported = parseCsvToTestCases(String(reader.result));
       if (imported.length === 0) {
-        onToast('error', 'No valid test rows found in CSV (needs header + at least 1 row).');
+        onToast('error', t(locale, 'toastCsvEmpty'));
         return;
       }
       onUpdateSuite({ ...suite, testCases: [...suite.testCases, ...imported] });
-      onToast('success', `Imported ${imported.length} test cases from CSV.`);
+      onToast('success', `${t(locale, 'toastCsvImported')} (${imported.length})`);
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -143,9 +144,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
             {t(locale, 'globalAssertions')} ({suite.defaultAssertions.length})
           </h3>
-          <p className="text-xs pb-muted mt-0.5">
-            Supports 13 assertion engines including JSON Schema, JSON Path, JS Expressions & LLM-as-a-Judge rubrics.
-          </p>
+          <p className="text-xs pb-muted mt-0.5">{t(locale, 'globalAssertionsDesc')}</p>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -162,7 +161,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                 type="button"
                 onClick={() => removeSuiteAssertion(rule.id)}
                 className="pb-muted hover:text-rose-500 cursor-pointer"
-                title="Remove assertion"
+                title={t(locale, 'removeAssertion')}
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -178,7 +177,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
           >
             {ASSERTION_TYPES.map((a) => (
               <option key={a.value} value={a.value}>
-                {a.label}
+                {getAssertionLabel(locale, a.value)}
               </option>
             ))}
           </select>
@@ -187,7 +186,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
               type="text"
               value={newRuleValue}
               onChange={(e) => setNewRuleValue(e.target.value)}
-              placeholder={selectedMeta.placeholder ?? 'Expected value / expression'}
+              placeholder={selectedMeta.placeholder ?? t(locale, 'expectedValuePlaceholder')}
               className="flex-1 min-w-[220px] px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text focus:outline-none focus:border-indigo-500"
             />
           )}
@@ -261,7 +260,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                             .filter(Boolean),
                         })
                       }
-                      placeholder="tags (comma separated)"
+                      placeholder={t(locale, 'tagsPlaceholder')}
                       className="px-2 py-1 rounded-md pb-code border pb-border text-[11px] pb-muted focus:outline-none focus:border-indigo-500"
                     />
                   </div>
@@ -270,7 +269,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                     disabled={suite.testCases.length <= 1}
                     onClick={() => removeTestCase(tc.id)}
                     className="p-1.5 rounded-md pb-muted hover:text-rose-500 disabled:opacity-30 cursor-pointer"
-                    title="Delete test case"
+                    title={t(locale, 'deleteTestCase')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -301,7 +300,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                     type="text"
                     value={tc.referenceOutput ?? ''}
                     onChange={(e) => updateTestCase(tc.id, { referenceOutput: e.target.value || undefined })}
-                    placeholder="Optional golden output for similarity / LLM-as-a-Judge grading..."
+                    placeholder={t(locale, 'referencePlaceholder')}
                     className="w-full px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text-soft focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -311,7 +310,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] pb-muted mr-1">{t(locale, 'caseAssertions')}:</span>
                     {tc.assertions.length === 0 && (
-                      <span className="text-[11px] pb-muted italic">None (uses global assertions only)</span>
+                      <span className="text-[11px] pb-muted italic">{t(locale, 'noCaseAssertions')}</span>
                     )}
                     {tc.assertions.map((a) => (
                       <span
@@ -344,7 +343,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                     >
                       {ASSERTION_TYPES.map((a) => (
                         <option key={a.value} value={a.value}>
-                          {a.label}
+                          {getAssertionLabel(locale, a.value)}
                         </option>
                       ))}
                     </select>
@@ -358,7 +357,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                             [tc.id]: { ...draft, value: e.target.value },
                           }))
                         }
-                        placeholder={draftMeta.placeholder ?? 'Value...'}
+                        placeholder={draftMeta.placeholder ?? t(locale, 'expectedValuePlaceholder')}
                         className="flex-1 min-w-[160px] px-2 py-1 rounded-md pb-code border pb-border text-[11px] pb-text"
                       />
                     )}
@@ -367,7 +366,7 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
                       onClick={() => addCaseAssertion(tc)}
                       className="px-2.5 py-1 rounded-md border pb-border pb-surface hover:border-indigo-500/50 text-[11px] font-medium pb-text-soft cursor-pointer"
                     >
-                      + Add Rule
+                      {t(locale, 'addRuleBtn')}
                     </button>
                   </div>
                 </div>

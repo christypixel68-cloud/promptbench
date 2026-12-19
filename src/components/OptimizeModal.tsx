@@ -1,9 +1,11 @@
 import React, { useEffect } from 'react';
 import { Check, Sparkles, Wand2, X } from 'lucide-react';
-import type { OptimizationSuggestion, PromptVariant } from '../types';
+import { t } from '../i18n';
+import type { Locale, OptimizationSuggestion, PromptVariant } from '../types';
 import { DiffView } from './DiffView';
 
 interface OptimizeModalProps {
+  locale: Locale;
   sourceVariant: PromptVariant;
   suggestion: OptimizationSuggestion;
   onAcceptAndRun: () => void;
@@ -11,6 +13,7 @@ interface OptimizeModalProps {
 }
 
 export const OptimizeModal: React.FC<OptimizeModalProps> = ({
+  locale,
   sourceVariant,
   suggestion,
   onAcceptAndRun,
@@ -28,15 +31,13 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Auto-Optimized Prompt Proposal"
+      aria-label={t(locale, 'optModalTitle')}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className="w-full max-w-3xl rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
-      >
+      <div className="w-full max-w-3xl rounded-2xl border pb-border pb-panel shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between px-5 py-4 border-b pb-border">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-emerald-500 flex items-center justify-center">
@@ -44,10 +45,11 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-semibold pb-text">
-                Auto-Optimized Prompt Proposal ({suggestion.variantName})
+                {t(locale, 'optModalTitle')} ({suggestion.variantName})
               </h2>
               <p className="text-[11px] pb-muted">
-                Synthesized directly from failing assertions ({suggestion.source === 'llm' ? 'LLM Optimizer' : 'Failure-Driven Synthesizer'})
+                {t(locale, 'optModalSubPrefix')}（
+                {suggestion.source === 'llm' ? t(locale, 'optSourceLlm') : t(locale, 'optSourceHeuristic')}）
               </p>
             </div>
           </div>
@@ -64,7 +66,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
           <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3.5 space-y-1.5">
             <div className="text-xs font-semibold text-indigo-400 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" />
-              What Was Fixed
+              {t(locale, 'whatWasFixed')}
             </div>
             <ul className="list-disc pl-4 space-y-1 text-xs pb-text-soft">
               {suggestion.rationale.map((r, i) => (
@@ -74,6 +76,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
           </div>
 
           <DiffView
+            locale={locale}
             leftTitle={sourceVariant.name}
             rightTitle={suggestion.variantName}
             leftText={sourceVariant.systemPrompt}
@@ -88,7 +91,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border pb-border pb-panel text-xs font-medium pb-text-soft hover:border-indigo-500/40 cursor-pointer"
           >
-            Cancel
+            {t(locale, 'cancelBtn')}
           </button>
           <button
             type="button"
@@ -96,7 +99,7 @@ export const OptimizeModal: React.FC<OptimizeModalProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-emerald-600 hover:from-indigo-500 hover:to-emerald-500 text-white text-xs font-semibold shadow-sm cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
-            Add Variant & Re-Run Benchmark
+            {t(locale, 'acceptAndRunBtn')}
           </button>
         </div>
       </div>

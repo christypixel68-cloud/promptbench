@@ -82,7 +82,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     try {
       await navigator.clipboard.writeText(mdReport);
       setCopiedMd(true);
-      onToast('success', 'Copied GitHub PR Markdown scorecard to clipboard.');
+      onToast('success', t(locale, 'toastCopiedMd'));
       setTimeout(() => setCopiedMd(false), 1800);
     } catch {
       downloadTextFile(`${suite.id}-report.md`, mdReport, 'text/markdown;charset=utf-8');
@@ -92,19 +92,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const exportHtml = () => {
     const html = generateStandaloneHtmlReport(suite, summaries, results);
     downloadTextFile(`${suite.id}-report.html`, html, 'text/html;charset=utf-8');
-    onToast('success', `Exported ${suite.id}-report.html`);
+    onToast('success', `${t(locale, 'toastExportedHtml')} (${suite.id}-report.html)`);
   };
 
   const exportYaml = () => {
     const yaml = toYaml(suite);
     downloadTextFile(`${suite.id}.promptbench.yaml`, yaml, 'text/yaml;charset=utf-8');
-    onToast('success', `Exported Git-friendly ${suite.id}.promptbench.yaml`);
+    onToast('success', `${t(locale, 'toastExportedYaml')} (${suite.id}.promptbench.yaml)`);
   };
 
   const exportJUnit = () => {
     const xml = generateJUnitXmlReport(suite, results.filter((r) => !r.streaming));
     downloadTextFile(`${suite.id}-junit.xml`, xml, 'application/xml;charset=utf-8');
-    onToast('success', `Exported CI-ready ${suite.id}-junit.xml`);
+    onToast('success', `${t(locale, 'toastExportedJUnit')} (${suite.id}-junit.xml)`);
   };
 
   const maxLatency = Math.max(400, ...summaries.map((s) => s.avgLatencyMs * 1.28));
@@ -157,7 +157,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-500" />
-            JUnit XML
+            {t(locale, 'exportJUnit')}
           </button>
           <button
             type="button"
@@ -172,31 +172,31 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
       {summaries.length === 0 || results.length === 0 ? (
         <div className="rounded-xl border pb-border pb-panel p-10 text-center text-sm pb-muted">
-          Run a benchmark first to populate charts, cost forecasting, and regression analytics.
+          {t(locale, 'emptyAnalyticsHint')}
         </div>
       ) : (
         <>
           {/* Hero KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl border pb-border pb-panel p-3.5">
-              <div className="text-[11px] pb-muted">Best Column Pass Rate</div>
+              <div className="text-[11px] pb-muted">{t(locale, 'kpiBestPassRate')}</div>
               <div className="text-2xl font-bold font-mono text-emerald-500 mt-1">{bestPass}%</div>
             </div>
             <div className="rounded-xl border pb-border pb-panel p-3.5">
-              <div className="text-[11px] pb-muted">Avg TTFT / Speed</div>
+              <div className="text-[11px] pb-muted">{t(locale, 'kpiAvgTtftSpeed')}</div>
               <div className="text-2xl font-bold font-mono text-sky-500 mt-1 flex items-baseline gap-1.5">
                 {avgTtft}ms
                 <span className="text-xs pb-muted font-normal">{avgTps} tok/s</span>
               </div>
             </div>
             <div className="rounded-xl border pb-border pb-panel p-3.5">
-              <div className="text-[11px] pb-muted">Cells Evaluated</div>
+              <div className="text-[11px] pb-muted">{t(locale, 'kpiCellsEvaluated')}</div>
               <div className="text-2xl font-bold font-mono pb-text mt-1">
                 {results.filter((r) => !r.streaming).length}
               </div>
             </div>
             <div className="rounded-xl border pb-border pb-panel p-3.5">
-              <div className="text-[11px] pb-muted">Total Run Spend</div>
+              <div className="text-[11px] pb-muted">{t(locale, 'kpiTotalRunSpend')}</div>
               <div className="text-2xl font-bold font-mono text-amber-500 mt-1">
                 {formatUsd(totalRunCost)}
               </div>
@@ -207,7 +207,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {/* Quality vs Pass Rate Chart */}
             <div className="rounded-xl border pb-border pb-panel p-4 space-y-4">
               <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
-                Pass Rate & Weighted Score by Variant × Model
+                {t(locale, 'chartPassScoreTitle')}
               </h4>
               <div className="space-y-3.5">
                 {summaries.map((s) => (
@@ -218,7 +218,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         <span className="font-mono text-[10px] pb-muted">({s.model})</span>
                       </span>
                       <span className="font-mono pb-muted shrink-0">
-                        Pass <strong className="text-emerald-500">{s.passRate}%</strong> · Score{' '}
+                        {t(locale, 'chartPassWord')} <strong className="text-emerald-500">{s.passRate}%</strong> · {t(locale, 'score')}{' '}
                         <strong className="text-indigo-400">{s.avgScore}</strong>
                       </span>
                     </div>
@@ -246,9 +246,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-sky-400" />
-                  Latency vs. Quality Frontier
+                  {t(locale, 'chartFrontierTitle')}
                 </h4>
-                <span className="text-[11px] pb-muted">Top-left = faster & better</span>
+                <span className="text-[11px] pb-muted">{t(locale, 'chartFrontierHint')}</span>
               </div>
               <svg viewBox="0 0 430 210" className="w-full h-auto">
                 {[0, 25, 50, 75, 100].map((v) => {
@@ -279,7 +279,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <line x1="42" y1="175" x2="412" y2="175" stroke="var(--pb-border)" />
                 <line x1="42" y1="25" x2="42" y2="175" stroke="var(--pb-border)" />
                 <text x="227" y="200" textAnchor="middle" fill="var(--pb-muted)" fontSize="10">
-                  Avg Latency (ms)
+                  {t(locale, 'chartAvgLatencyAxis')}
                 </text>
 
                 {summaries.map((s, idx) => {
@@ -322,7 +322,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   {monthlyVolumeK >= 1000
                     ? `${(monthlyVolumeK / 1000).toFixed(1)}M`
                     : `${monthlyVolumeK}K`}{' '}
-                  req/mo
+                  {t(locale, 'reqPerMo')}
                 </span>
               </div>
 
@@ -356,7 +356,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           {s.variantName} <span className="font-mono text-[10px] pb-muted">· {s.model}</span>
                         </span>
                         <span className="font-mono font-bold text-amber-500 shrink-0">
-                          ${projected < 1 ? projected.toFixed(2) : projected.toFixed(0)}/mo
+                          ${projected < 1 ? projected.toFixed(2) : projected.toFixed(0)}
+                          {t(locale, 'perMo')}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full pb-surface overflow-hidden">
@@ -366,8 +367,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         />
                       </div>
                       <div className="flex justify-between text-[10px] font-mono pb-muted">
-                        <span>Avg {s.avgTokens} tok/call</span>
-                        <span>P95 {s.p95LatencyMs}ms</span>
+                        <span>
+                          {t(locale, 'avgTokCall')} {s.avgTokens} {t(locale, 'tokPerCall')}
+                        </span>
+                        <span>
+                          {t(locale, 'p95Label')} {s.p95LatencyMs}ms
+                        </span>
                       </div>
                     </div>
                   );
@@ -384,7 +389,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
               {failureStats.length === 0 ? (
                 <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-4 text-xs text-emerald-500">
-                  Zero assertion failures across the entire run!
+                  {t(locale, 'zeroFailures')}
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -418,7 +423,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <div className="pt-3 border-t pb-border space-y-2">
                 <h5 className="text-[11px] font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
                   <FileText className="w-3 h-3" />
-                  GitHub PR Markdown Preview
+                  {t(locale, 'markdownPreviewTitle')}
                 </h5>
                 <pre className="rounded-lg border pb-border pb-code p-2.5 font-mono-code text-[10.5px] leading-relaxed pb-text-soft overflow-x-auto max-h-40 overflow-y-auto">
                   {mdReport}
@@ -450,13 +455,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         </span>
                         {isPinned && (
                           <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-semibold">
-                            BASELINE
+                            {t(locale, 'baselineTag')}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-2 font-mono text-[11px]">
                         <span className="text-emerald-500">
-                          Top: {top?.variantName} ({top?.passRate}%)
+                          {t(locale, 'topLabel')}: {top?.variantName} ({top?.passRate}%)
                         </span>
                         <span className="pb-muted">
                           {new Date(run.finishedAt).toLocaleTimeString()}

@@ -34,10 +34,10 @@ export class ErrorBoundary extends React.Component<
         <div className="min-h-screen flex items-center justify-center p-6 bg-zinc-950 text-zinc-100">
           <div className="max-w-lg w-full rounded-2xl border border-rose-500/35 bg-zinc-900 p-6 space-y-4 shadow-2xl">
             <h1 className="text-base font-bold text-rose-400">
-              PromptBench encountered a rendering error
+              页面渲染发生异常 / Rendering Error
             </h1>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              This is often caused by a browser auto-translation extension mutating live DOM nodes or corrupted local state.
+              通常由第三方浏览器翻译扩展改写 DOM 或本地缓存异常引起，点击下方按钮即可快速恢复。
             </p>
             <pre className="p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-rose-300 whitespace-pre-wrap break-words">
               {this.state.error.message}
@@ -48,14 +48,14 @@ export class ErrorBoundary extends React.Component<
                 onClick={() => window.location.reload()}
                 className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
               >
-                Reload Page
+                刷新页面 / Reload
               </button>
               <button
                 type="button"
                 onClick={this.handleReset}
                 className="px-3.5 py-2 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer"
               >
-                Reset Local Cache & Reload
+                清空本地缓存并重载 / Reset Cache
               </button>
             </div>
           </div>

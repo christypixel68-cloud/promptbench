@@ -214,7 +214,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl border pb-border pb-panel text-xs">
             <label className="flex items-center gap-2 pb-muted">
-              Baseline
+              {t(locale, 'baselineLabel')}
               <select
                 value={leftVar.id}
                 onChange={(e) => setCompareLeftId(e.target.value)}
@@ -229,7 +229,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
             </label>
             <span className="pb-muted">vs</span>
             <label className="flex items-center gap-2 pb-muted">
-              Candidate
+              {t(locale, 'candidateLabel')}
               <select
                 value={rightVar.id}
                 onChange={(e) => setCompareRightId(e.target.value)}
@@ -246,9 +246,10 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
 
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
-              System Prompt Diff
+              {t(locale, 'systemPromptDiff')}
             </h4>
             <DiffView
+              locale={locale}
               leftTitle={leftVar.name}
               rightTitle={rightVar.name}
               leftText={leftVar.systemPrompt}
@@ -259,9 +260,10 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
 
           <div className="space-y-2.5">
             <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
-              User Template Diff
+              {t(locale, 'userTemplateDiff')}
             </h4>
             <DiffView
+              locale={locale}
               leftTitle={leftVar.name}
               rightTitle={rightVar.name}
               leftText={leftVar.userTemplate}
@@ -281,17 +283,17 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                   value={selected.name}
                   onChange={(e) => updateVariant({ name: e.target.value })}
                   className="px-2.5 py-1 rounded-md pb-code border pb-border text-sm font-semibold pb-text focus:outline-none focus:border-indigo-500 min-w-[180px]"
-                  placeholder="Variant Name"
+                  placeholder={t(locale, 'variantNamePlaceholder')}
                 />
                 <input
                   type="text"
                   value={selected.tag}
                   onChange={(e) => updateVariant({ tag: e.target.value })}
                   className="w-28 px-2 py-1 rounded-md pb-code border pb-border text-xs pb-text-soft focus:outline-none focus:border-indigo-500"
-                  placeholder="tag"
+                  placeholder={t(locale, 'tagPlaceholder')}
                 />
                 <label className="flex items-center gap-1.5 text-xs pb-muted ml-auto">
-                  Temp
+                  {t(locale, 'tempLabel')}
                   <input
                     type="number"
                     min="0"
@@ -307,7 +309,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                 <button
                   type="button"
                   onClick={() => addVariant(selected)}
-                  title="Clone variant"
+                  title={t(locale, 'cloneVariant')}
                   className="p-1.5 rounded-md border pb-border pb-code pb-muted hover:text-indigo-400 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -316,7 +318,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                   type="button"
                   disabled={suite.variants.length <= 1}
                   onClick={() => deleteVariant(selected.id)}
-                  title="Delete variant"
+                  title={t(locale, 'deleteVariant')}
                   className="p-1.5 rounded-md border pb-border pb-code pb-muted hover:text-rose-500 disabled:opacity-35 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -326,24 +328,29 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <label className="font-medium pb-text-soft">System Prompt</label>
-                <span className="font-mono pb-muted">~{estimateTokens(selected.systemPrompt)} tokens</span>
+                <label className="font-medium pb-text-soft">{t(locale, 'systemPromptLabel')}</label>
+                <span className="font-mono pb-muted">
+                  ~{estimateTokens(selected.systemPrompt)} {t(locale, 'tokensUnit')}
+                </span>
               </div>
               <textarea
                 rows={8}
                 value={selected.systemPrompt}
                 onChange={(e) => updateVariant({ systemPrompt: e.target.value })}
                 className="w-full rounded-lg pb-code border pb-border p-3 font-mono-code text-xs leading-relaxed pb-text focus:outline-none focus:border-indigo-500 resize-y"
-                placeholder="Define persona, strict JSON output schema, constraints, and few-shot examples..."
+                placeholder={t(locale, 'systemPromptPlaceholder')}
               />
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <label className="font-medium pb-text-soft">
-                  User Prompt Template <span className="pb-muted font-normal">(use {'{{variable}}'})</span>
+                  {t(locale, 'userTemplateLabel')}{' '}
+                  <span className="pb-muted font-normal">({t(locale, 'userTemplateHint')})</span>
                 </label>
-                <span className="font-mono pb-muted">~{estimateTokens(selected.userTemplate)} tokens</span>
+                <span className="font-mono pb-muted">
+                  ~{estimateTokens(selected.userTemplate)} {t(locale, 'tokensUnit')}
+                </span>
               </div>
               <textarea
                 rows={4}
@@ -363,11 +370,13 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                   <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                   {t(locale, 'templateInspector')}
                 </h3>
-                <span className="text-xs font-mono text-indigo-400">~{tokenEst} tok/call</span>
+                <span className="text-xs font-mono text-indigo-400">
+                  ~{tokenEst} {t(locale, 'tokPerCall')}
+                </span>
               </div>
 
               {variables.length === 0 ? (
-                <p className="text-xs pb-muted italic">No {'{{variables}}'} detected.</p>
+                <p className="text-xs pb-muted italic">{t(locale, 'noVarsDetected')}</p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {variables.map((v) => (
@@ -410,7 +419,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer shrink-0 disabled:opacity-50"
                 >
                   <Play className="w-3 h-3 fill-current" />
-                  {sandboxRunning ? '...' : 'Test'}
+                  {sandboxRunning ? '...' : t(locale, 'runQuickTest')}
                 </button>
               </div>
 
@@ -427,7 +436,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                       ) : (
                         <XCircle className="w-3.5 h-3.5" />
                       )}
-                      {sandboxResult.passed ? 'PASS' : 'FAIL'} · {sandboxResult.score}/100
+                      {sandboxResult.passed ? t(locale, 'passBadge') : t(locale, 'failBadge')} · {sandboxResult.score}/100
                     </span>
                     <span className="font-mono pb-muted">{sandboxResult.latencyMs}ms</span>
                   </div>
@@ -444,7 +453,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
               </h3>
               {lintIssues.length === 0 ? (
                 <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-500">
-                  No issues found. Variables, structure, and guardrails look clean.
+                  {t(locale, 'noLintIssues')}
                 </div>
               ) : (
                 <div className="space-y-2">

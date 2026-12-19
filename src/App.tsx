@@ -24,7 +24,7 @@ import { downloadTextFile } from './engine/export';
 import { generatePromptOptimization, synthesizeHeuristicOptimization } from './engine/optimizer';
 import { invokeProvider } from './engine/providers';
 import { computeRegressionMap, runEvalSuite, summarizeColumns } from './engine/runner';
-import { t } from './i18n';
+import { getSuiteDisplay, t } from './i18n';
 import type {
   CellEvalResult,
   EvalRunRecord,
@@ -246,7 +246,7 @@ export function App() {
 
   const handleStop = () => {
     abortRef.current?.abort();
-    pushToast('info', 'Benchmark stopped.');
+    pushToast('info', t(locale, 'toastStopped'));
   };
 
   // Auto-run default suite on mount
@@ -336,7 +336,7 @@ export function App() {
     handleUpdateSuite(updatedSuite);
     setOptModal(null);
     setActiveTab('matrix');
-    pushToast('success', `Added "${newVar.name}" and started benchmark!`);
+    pushToast('success', `${t(locale, 'toastAddedAndRan')} (${newVar.name})`);
     void runSuiteNow(updatedSuite);
   };
 
@@ -346,7 +346,7 @@ export function App() {
       ...prev,
       [activeSuite.id]: { runId: history[0]?.id ?? `pin-${Date.now()}`, results: currentResults },
     }));
-    pushToast('success', 'Pinned current run as Golden Baseline for regression tracking.');
+    pushToast('success', t(locale, 'toastPinnedBaseline'));
   };
 
   const handleCreateSuite = () => {
@@ -381,7 +381,7 @@ export function App() {
     setSuites((prev) => [...prev, newSuite]);
     setActiveSuiteId(newSuite.id);
     setActiveTab('prompts');
-    pushToast('success', `Created "${newSuite.name}"`);
+    pushToast('success', `${t(locale, 'toastCreatedSuite')} (${newSuite.name})`);
   };
 
   const handleExportSuite = () => {
@@ -390,7 +390,7 @@ export function App() {
       JSON.stringify(activeSuite, null, 2),
       'application/json;charset=utf-8'
     );
-    pushToast('success', `Exported ${activeSuite.id}.promptbench.json`);
+    pushToast('success', `${t(locale, 'toastExportedJson')} (${activeSuite.id}.promptbench.json)`);
   };
 
   const handleImportSuite = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -401,7 +401,7 @@ export function App() {
       try {
         const parsed = parseSuiteText(String(reader.result));
         if (!parsed?.id || !Array.isArray(parsed.variants) || !Array.isArray(parsed.testCases)) {
-          pushToast('error', 'Invalid PromptBench JSON/YAML suite file.');
+          pushToast('error', t(locale, 'toastInvalidSuite'));
           return;
         }
         const imported: EvalSuite = {
@@ -411,7 +411,7 @@ export function App() {
         setSuites((prev) => [...prev, imported]);
         setActiveSuiteId(imported.id);
         setActiveTab('matrix');
-        pushToast('success', `Imported suite "${imported.name}"`);
+        pushToast('success', `${t(locale, 'toastImportedSuite')} (${imported.name})`);
       } catch (err) {
         pushToast('error', `Parse failed: ${(err as Error).message}`);
       }
@@ -425,24 +425,24 @@ export function App() {
     setActiveSuiteId(PRESET_SUITES[0].id);
     setResultsBySuite({});
     setBaselineBySuite({});
-    pushToast('info', 'Reset all preset benchmark suites to defaults.');
+    pushToast('info', t(locale, 'toastResetPresets'));
   };
 
   const paletteActions: PaletteAction[] = useMemo(
     () => [
-      { id: 'run', group: 'Eval', label: 'Run Current Benchmark Suite', shortcut: 'Ctrl↵', onSelect: () => void runSuiteNow() },
-      { id: 'opt', group: 'AI', label: 'Auto-Optimize Failing Prompt Variant', onSelect: () => void handleAutoOptimize() },
-      { id: 'models', group: 'Config', label: 'Configure Multi-Model Arena & API Keys', onSelect: () => setShowProvidersModal(true) },
-      { id: 'theme', group: 'View', label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`, onSelect: () => setTheme((x) => (x === 'dark' ? 'light' : 'dark')) },
-      { id: 'locale', group: 'View', label: `Switch Language to ${locale === 'en' ? '中文' : 'English'}`, onSelect: () => setLocale((l) => (l === 'en' ? 'zh' : 'en')) },
-      { id: 'tab-m', group: 'Navigate', label: 'Go to Eval Matrix', onSelect: () => setActiveTab('matrix') },
-      { id: 'tab-p', group: 'Navigate', label: 'Go to Prompts & Diff Studio', onSelect: () => setActiveTab('prompts') },
-      { id: 'tab-d', group: 'Navigate', label: 'Go to Dataset & 13 Assertions', onSelect: () => setActiveTab('dataset') },
-      { id: 'tab-a', group: 'Navigate', label: 'Go to Analytics & Cost Forecaster', onSelect: () => setActiveTab('analytics') },
+      { id: 'run', group: t(locale, 'cmdGroupEval'), label: t(locale, 'cmdRunSuite'), shortcut: 'Ctrl↵', onSelect: () => void runSuiteNow() },
+      { id: 'opt', group: t(locale, 'cmdGroupAi'), label: t(locale, 'cmdAutoOpt'), onSelect: () => void handleAutoOptimize() },
+      { id: 'models', group: t(locale, 'cmdGroupConfig'), label: t(locale, 'cmdOpenModels'), onSelect: () => setShowProvidersModal(true) },
+      { id: 'theme', group: t(locale, 'cmdGroupView'), label: theme === 'dark' ? t(locale, 'cmdSwitchLight') : t(locale, 'cmdSwitchDark'), onSelect: () => setTheme((x) => (x === 'dark' ? 'light' : 'dark')) },
+      { id: 'locale', group: t(locale, 'cmdGroupView'), label: t(locale, 'cmdSwitchLang'), onSelect: () => setLocale((l) => (l === 'en' ? 'zh' : 'en')) },
+      { id: 'tab-m', group: t(locale, 'cmdGroupNav'), label: t(locale, 'cmdGoMatrix'), onSelect: () => setActiveTab('matrix') },
+      { id: 'tab-p', group: t(locale, 'cmdGroupNav'), label: t(locale, 'cmdGoPrompts'), onSelect: () => setActiveTab('prompts') },
+      { id: 'tab-d', group: t(locale, 'cmdGroupNav'), label: t(locale, 'cmdGoDataset'), onSelect: () => setActiveTab('dataset') },
+      { id: 'tab-a', group: t(locale, 'cmdGroupNav'), label: t(locale, 'cmdGoAnalytics'), onSelect: () => setActiveTab('analytics') },
       ...suites.map((s) => ({
         id: `suite-${s.id}`,
-        group: 'Suite',
-        label: `Open Suite: ${s.name}`,
+        group: t(locale, 'cmdGroupSuite'),
+        label: `${t(locale, 'cmdOpenSuitePrefix')} ${getSuiteDisplay(s, locale).name}`,
         onSelect: () => setActiveSuiteId(s.id),
       })),
     ],
@@ -490,6 +490,7 @@ export function App() {
                 const active = s.id === activeSuite.id;
                 const suiteRes = resultsBySuite[s.id]?.filter((r) => !r.streaming);
                 const passCount = suiteRes ? suiteRes.filter((r) => r.passed).length : null;
+                const disp = getSuiteDisplay(s, locale);
                 return (
                   <button
                     key={s.id}
@@ -501,12 +502,12 @@ export function App() {
                         : 'border-transparent hover:bg-indigo-500/5 pb-text-soft'
                     }`}
                   >
-                    <div className="text-xs font-medium truncate">{s.name}</div>
+                    <div className="text-xs font-medium truncate">{disp.name}</div>
                     <div className="flex items-center justify-between text-[10px] pb-muted mt-1">
-                      <span className="truncate">{s.category}</span>
+                      <span className="truncate">{disp.category}</span>
                       <span className="font-mono shrink-0">
                         {passCount !== null && suiteRes
-                          ? `${passCount}/${suiteRes.length} ok`
+                          ? `${passCount}/${suiteRes.length} ${locale === 'zh' ? '通过' : 'ok'}`
                           : `${s.variants.length}v × ${s.testCases.length}c`}
                       </span>
                     </div>
@@ -568,19 +569,19 @@ export function App() {
                 >
                   {suites.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {getSuiteDisplay(s, locale).name}
                     </option>
                   ))}
                 </select>
                 <h1 className="hidden lg:block text-base font-bold pb-text truncate">
-                  {activeSuite.name}
+                  {getSuiteDisplay(activeSuite, locale).name}
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono pb-surface border pb-border pb-text-soft">
                   {activeSuite.variants.length}v × {activeProviders.length}m × {activeSuite.testCases.length}c
                 </span>
               </div>
               <p className="text-xs pb-muted mt-0.5 truncate max-w-2xl">
-                {activeSuite.description}
+                {getSuiteDisplay(activeSuite, locale).description}
               </p>
             </div>
 
@@ -589,7 +590,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowPalette(true)}
-                title="Open Command Palette (Ctrl+K)"
+                title={t(locale, 'paletteTooltip')}
                 className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/40 text-[11px] pb-muted cursor-pointer"
               >
                 <Command className="w-3 h-3" />
@@ -600,7 +601,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setTheme((x) => (x === 'dark' ? 'light' : 'dark'))}
-                title="Toggle Dark / Light Theme"
+                title={t(locale, 'themeTooltip')}
                 className="p-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/40 pb-text-soft cursor-pointer"
               >
                 {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
@@ -610,7 +611,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setLocale((l) => (l === 'en' ? 'zh' : 'en'))}
-                title="Switch Language (EN / 中文)"
+                title={t(locale, 'langTooltip')}
                 className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/40 text-[11px] font-medium pb-text-soft cursor-pointer"
               >
                 <Globe className="w-3.5 h-3.5 text-indigo-400" />
@@ -623,7 +624,7 @@ export function App() {
                 <select
                   value={repeatCount}
                   onChange={(e) => setRepeatCount(Number(e.target.value))}
-                  title="Repeat trials per cell to measure pass@k consistency & flakiness"
+                  title={t(locale, 'repeatTooltip')}
                   className="bg-transparent text-xs font-mono pb-text focus:outline-none cursor-pointer"
                 >
                   <option value={1}>1×</option>
@@ -641,7 +642,7 @@ export function App() {
                 <Cpu className="w-3.5 h-3.5 text-emerald-500" />
                 <span className="max-w-[140px] truncate">
                   {activeProviders.length > 1
-                    ? `${activeProviders.length} ${t(locale, 'providers')} Arena`
+                    ? `${activeProviders.length} ${t(locale, 'arenaSuffix')}`
                     : activeProviders[0].model}
                 </span>
               </button>
@@ -717,7 +718,7 @@ export function App() {
                   delete next[activeSuite.id];
                   return next;
                 });
-                pushToast('info', 'Cleared Golden Baseline.');
+                pushToast('info', t(locale, 'toastClearedBaseline'));
               }}
               onAutoOptimize={(vid) => void handleAutoOptimize(vid)}
             />
@@ -750,14 +751,14 @@ export function App() {
                 setActiveSuiteId(run.suiteId);
                 setResultsBySuite((prev) => ({ ...prev, [run.suiteId]: run.results }));
                 setActiveTab('matrix');
-                pushToast('info', `Loaded historical run from ${new Date(run.finishedAt).toLocaleTimeString()}`);
+                pushToast('info', t(locale, 'toastLoadedRun'));
               }}
               onPinHistoryRun={(run) => {
                 setBaselineBySuite((prev) => ({
                   ...prev,
                   [run.suiteId]: { runId: run.id, results: run.results },
                 }));
-                pushToast('success', 'Pinned historical run as Golden Baseline.');
+                pushToast('success', t(locale, 'toastPinnedHistory'));
               }}
               onToast={pushToast}
             />
@@ -767,6 +768,7 @@ export function App() {
 
       {showProvidersModal && (
         <ProvidersModal
+          locale={locale}
           providers={providers}
           activeIds={activeProviderIds}
           onToggleActive={toggleActiveProvider}
@@ -777,6 +779,7 @@ export function App() {
 
       {optModal && (
         <OptimizeModal
+          locale={locale}
           sourceVariant={optModal.sourceVariant}
           suggestion={optModal.suggestion}
           onAcceptAndRun={handleAcceptOptimization}
@@ -785,6 +788,7 @@ export function App() {
       )}
 
       <CommandPalette
+        locale={locale}
         open={showPalette}
         actions={paletteActions}
         onClose={() => setShowPalette(false)}

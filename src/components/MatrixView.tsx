@@ -353,7 +353,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
             <thead>
               <tr className="border-b pb-border pb-surface">
                 <th className="py-3 px-3.5 text-xs font-semibold uppercase tracking-wider pb-muted w-44">
-                  Test Case
+                  {t(locale, 'testCaseCol')}
                 </th>
                 {columns.map((col) => (
                   <th
@@ -403,7 +403,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                           className="py-3.5 px-3.5 align-top border-l pb-border-subtle"
                         >
                           <div className="h-20 rounded-lg border border-dashed pb-border flex items-center justify-center text-xs pb-muted">
-                            {running ? 'Queued...' : '—'}
+                            {running ? t(locale, 'queued') : '—'}
                           </div>
                         </td>
                       );
@@ -419,9 +419,9 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                             <div className="flex items-center justify-between text-[11px] text-indigo-400 font-mono">
                               <span className="flex items-center gap-1.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 animate-ping" />
-                                Streaming...
+                                {t(locale, 'streaming')}
                               </span>
-                              <span>TTFT {cell.ttftMs}ms</span>
+                              <span>{t(locale, 'ttft')} {cell.ttftMs}ms</span>
                             </div>
                             <pre className="font-mono-code text-[11px] leading-relaxed pb-text-soft whitespace-pre-wrap break-all line-clamp-4">
                               {cell.output}
@@ -467,17 +467,17 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                                 ) : (
                                   <XCircle className="w-3 h-3" />
                                 )}
-                                {cell.passed ? 'PASS' : 'FAIL'} · {cell.score}
+                                {cell.passed ? t(locale, 'passBadge') : t(locale, 'failBadge')} · {cell.score}
                               </span>
 
                               {reg && reg.status === 'fixed' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500 text-white">
-                                  FIXED
+                                  {t(locale, 'fixedBadge')}
                                 </span>
                               )}
                               {reg && reg.status === 'regressed' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500 text-white">
-                                  REGRESSED
+                                  {t(locale, 'regressedBadge')}
                                 </span>
                               )}
                               {cell.trialsCount > 1 && (
@@ -531,7 +531,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
         {results.length === 0 && !running && (
           <div className="p-8 text-center border-t pb-border">
             <p className="text-sm pb-muted mb-3">
-              Run this suite to evaluate all selected prompt variants & models.
+              {t(locale, 'emptyMatrixHint')}
             </p>
             <button
               type="button"
@@ -565,7 +565,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                         : 'bg-rose-500/20 text-rose-500'
                     }`}
                   >
-                    {selectedCell.passed ? 'PASS' : 'FAIL'} ({selectedCell.score}/100)
+                    {selectedCell.passed ? t(locale, 'passBadge') : t(locale, 'failBadge')} ({selectedCell.score}/100)
                   </span>
                   <span className="text-sm font-semibold pb-text">
                     {suite.variants.find((v) => v.id === selectedCell.variantId)?.name}
@@ -595,7 +595,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                 <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center justify-between">
                   <span>{t(locale, 'trialRuns')}</span>
                   <span className="font-mono text-indigo-400">
-                    {selectedCell.consistencyRate}% pass · σ={selectedCell.scoreStdDev}
+                    {selectedCell.consistencyRate}% {t(locale, 'passShort')} · σ={selectedCell.scoreStdDev}
                   </span>
                 </h4>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
@@ -608,7 +608,9 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                           : 'border-rose-500/30 bg-rose-500/10 text-rose-500'
                       }`}
                     >
-                      <div className="text-[10px] pb-muted">Run #{tr.trialIndex}</div>
+                      <div className="text-[10px] pb-muted">
+                        {locale === 'zh' ? `第 ${tr.trialIndex} 次` : `Run #${tr.trialIndex}`}
+                      </div>
                       <div className="font-bold">{tr.score}</div>
                       <div className="text-[10px]">{tr.latencyMs}ms</div>
                     </div>
@@ -634,7 +636,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                     className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:underline cursor-pointer"
                   >
                     <Wand2 className="w-3 h-3" />
-                    Optimize this variant
+                    {t(locale, 'optimizeThisVariant')}
                   </button>
                 )}
               </div>
@@ -673,7 +675,9 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
             {/* Model Output & Arbitrary Peer Output Diff */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">Model Output</h4>
+                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                  {t(locale, 'modelOutput')}
+                </h4>
                 {drawerRowPeers.length > 0 && (
                   <div className="flex items-center gap-2">
                     {showDiffInDrawer && (
@@ -706,6 +710,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
 
               {showDiffInDrawer && compareCellForDrawer ? (
                 <DiffView
+                  locale={locale}
                   leftTitle={`${suite.variants.find((v) => v.id === compareCellForDrawer.variantId)?.name ?? ''} (${compareCellForDrawer.model})`}
                   rightTitle={`${suite.variants.find((v) => v.id === selectedCell.variantId)?.name ?? ''} (${selectedCell.model})`}
                   leftText={compareCellForDrawer.output}
@@ -727,13 +732,17 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
               </h4>
               <div className="rounded-xl border pb-border pb-surface p-3 space-y-2.5 text-xs">
                 <div>
-                  <div className="text-[10px] font-semibold uppercase pb-muted mb-1">System</div>
+                  <div className="text-[10px] font-semibold uppercase pb-muted mb-1">
+                    {t(locale, 'systemLabel')}
+                  </div>
                   <pre className="font-mono-code pb-text-soft whitespace-pre-wrap break-words">
                     {selectedCell.renderedSystem}
                   </pre>
                 </div>
                 <div className="pt-2 border-t pb-border">
-                  <div className="text-[10px] font-semibold uppercase pb-muted mb-1">User</div>
+                  <div className="text-[10px] font-semibold uppercase pb-muted mb-1">
+                    {t(locale, 'userLabel')}
+                  </div>
                   <pre className="font-mono-code pb-text-soft whitespace-pre-wrap break-words">
                     {selectedCell.renderedUser}
                   </pre>
