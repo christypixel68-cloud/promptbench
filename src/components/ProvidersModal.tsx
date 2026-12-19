@@ -57,6 +57,7 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
     setPingStatus(null);
     const res = await testProviderConnection(inspected);
     setPinging(false);
+    setCacheCount(getProviderCacheSize());
     setPingStatus({
       ok: res.ok,
       latencyMs: res.latencyMs,

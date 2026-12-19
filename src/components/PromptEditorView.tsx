@@ -48,6 +48,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
     passed: boolean;
     score: number;
     latencyMs: number;
+    cached?: boolean;
     error?: string;
   } | null>(null);
 
@@ -122,12 +123,14 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
         userPrompt: renderedUser,
         temperature: selected.temperature,
       });
-      const cost = estimateCostUsd(
-        primaryProvider.model,
-        res.promptTokens,
-        res.completionTokens,
-        primaryProvider.kind
-      );
+      const cost = res.cached
+        ? 0
+        : estimateCostUsd(
+            primaryProvider.model,
+            res.promptTokens,
+            res.completionTokens,
+            primaryProvider.kind
+          );
       const rules = [...suite.defaultAssertions, ...sandboxCase.assertions];
       const evalRes = await evaluateAllAssertionsAsync(rules, res.output, {
         latencyMs: res.latencyMs,
@@ -139,6 +142,7 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
         passed: evalRes.passed,
         score: evalRes.score,
         latencyMs: res.latencyMs,
+        cached: Boolean(res.cached),
       });
     } catch (err) {
       setSandboxResult({
@@ -438,7 +442,14 @@ export const PromptEditorView: React.FC<PromptEditorViewProps> = ({
                       )}
                       {sandboxResult.passed ? t(locale, 'passBadge') : t(locale, 'failBadge')} · {sandboxResult.score}/100
                     </span>
-                    <span className="font-mono pb-muted">{sandboxResult.latencyMs}ms</span>
+                    <span className="font-mono pb-muted flex items-center gap-1.5">
+                      {sandboxResult.cached && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                          {t(locale, 'cachedBadge')}
+                        </span>
+                      )}
+                      {sandboxResult.latencyMs}ms
+                    </span>
                   </div>
                   <pre className="rounded-lg border pb-border pb-code p-2.5 font-mono-code text-[11px] pb-text-soft whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
                     {sandboxResult.error ? `ERROR: ${sandboxResult.error}` : sandboxResult.output}

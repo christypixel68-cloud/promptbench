@@ -8,9 +8,9 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/Release-v3.0.0-8b5cf6.svg)](./CHANGELOG.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-6-646cff.svg)](https://vite.dev/)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-10b981.svg)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-8-646cff.svg)](https://vite.dev/)
+[![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-10b981.svg)](https://nodejs.org/)
 [![Zero Cloud Lock-in](https://img.shields.io/badge/Privacy-100%25%20Local--First-059669.svg)](#security--privacy)
 
 *Test, stream, fuzz, diff, auto-optimize, and benchmark prompts across **OpenAI**, **Google Gemini**, **Anthropic Claude**, **DeepSeek**, **OpenRouter**, **Groq**, and **Ollama** — 100% locally with zero SaaS telemetry.*

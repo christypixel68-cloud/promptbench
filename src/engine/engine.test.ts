@@ -29,6 +29,8 @@ import { decodeSuiteFromHash, encodeSuiteToHash } from './share';
 import { extractTemplateVariables, lintPromptVariant, renderTemplate } from './template';
 import { estimateCostUsd, estimateTokens, formatUsd } from './tokens';
 import { DEFAULT_PROVIDERS, PRESET_SUITES } from '../data/presets';
+import pkgJson from '../../package.json';
+import lockJson from '../../package-lock.json';
 
 describe('Template engine & Prompt Linter', () => {
   it('extracts unique variables and interpolates templates cleanly', () => {
@@ -360,6 +362,39 @@ describe('Provider Cache, Connection Ping, Agent Suite, Runner & Exporters', () 
     expect(ping.ok).toBe(true);
     expect(ping.preview.length).toBeGreaterThan(0);
     clearProviderCache();
+  });
+
+  it('propagates cached=true and $0 estimatedCostUsd through runEvalSuite & summaries on cache hits', async () => {
+    clearProviderCache();
+    const suite = PRESET_SUITES.find((s) => s.id === 'agent-tool-calling')!;
+    const cachedProvider = { ...DEFAULT_PROVIDERS[0], useCache: true };
+
+    const firstRun = await runEvalSuite({
+      suite,
+      providers: [cachedProvider],
+      concurrency: 4,
+    });
+    expect(firstRun.results.every((r) => r.cached === false)).toBe(true);
+    expect(firstRun.results.every((r) => r.estimatedCostUsd > 0)).toBe(true);
+    expect(firstRun.summaries.every((s) => s.totalCostUsd > 0)).toBe(true);
+
+    const secondRun = await runEvalSuite({
+      suite,
+      providers: [cachedProvider],
+      concurrency: 4,
+    });
+    expect(secondRun.results.every((r) => r.cached === true)).toBe(true);
+    expect(secondRun.results.every((r) => r.estimatedCostUsd === 0)).toBe(true);
+    expect(secondRun.summaries.every((s) => s.totalCostUsd === 0)).toBe(true);
+    clearProviderCache();
+  });
+
+  it('keeps package.json and package-lock.json root dependency specs strictly synchronized for npm ci', () => {
+    const rootLock = (lockJson as { packages?: Record<string, { dependencies?: unknown; devDependencies?: unknown }> })
+      .packages?.[''];
+    expect(rootLock).toBeDefined();
+    expect(rootLock?.dependencies).toEqual(pkgJson.dependencies);
+    expect(rootLock?.devDependencies).toEqual(pkgJson.devDependencies);
   });
 
   it('evaluates the 6th preset suite (Agent Tool-Calling & Permission Guardrails) accurately', async () => {

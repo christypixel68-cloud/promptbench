@@ -82,6 +82,7 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
     'prompt_tokens',
     'completion_tokens',
     'estimated_cost_usd',
+    'cached',
     'failed_assertions',
     'output',
   ];
@@ -112,6 +113,7 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
         r.promptTokens,
         r.completionTokens,
         r.estimatedCostUsd.toFixed(6),
+        Boolean(r.cached),
         failedAssertions,
         r.error ? `ERROR: ${r.error}` : r.output,
       ]

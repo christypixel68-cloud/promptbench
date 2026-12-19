@@ -748,9 +748,10 @@ async function dispatchOnce(req: ProviderCallRequest): Promise<ProviderCallRespo
  */
 export async function invokeProvider(req: ProviderCallRequest): Promise<ProviderCallResponse> {
   const temp = req.temperature ?? req.provider.temperature;
-  const cacheEligible = Boolean(req.provider.useCache) && (req.trialSeed ?? 0) === 0 && temp === 0;
+  // Cache single-run calls (`trialSeed === 0`) or deterministic `temp === 0` repeats, while bypassing cache on `temp > 0` multi-run variance trials (`trialSeed > 0`)
+  const cacheEligible = Boolean(req.provider.useCache) && ((req.trialSeed ?? 0) === 0 || temp === 0);
   const cacheKey = cacheEligible
-    ? `${req.provider.kind}:${req.provider.baseUrl ?? ''}:${req.provider.model}:${req.systemPrompt}|||${req.userPrompt}`
+    ? `${req.provider.kind}:${req.provider.baseUrl ?? ''}:${req.provider.model}:t=${temp}:${req.systemPrompt}|||${req.userPrompt}`
     : '';
 
   if (cacheEligible && RESPONSE_CACHE.has(cacheKey)) {

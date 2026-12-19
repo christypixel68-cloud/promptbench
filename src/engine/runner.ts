@@ -179,6 +179,8 @@ async function evaluateCell(
     let totalPromptTok = 0;
     let totalCompTok = 0;
     let totalCost = 0;
+    let allCached = repeatCount > 0;
+    let totalRetries = 0;
 
     for (let t = 0; t < repeatCount; t++) {
       const res = await invokeProvider({
@@ -223,12 +225,17 @@ async function evaluateCell(
             : undefined,
       });
 
-      const estimatedCostUsd = estimateCostUsd(
-        provider.model,
-        res.promptTokens,
-        res.completionTokens,
-        provider.kind
-      );
+      // Cached responses incur $0 API spend
+      const estimatedCostUsd = res.cached
+        ? 0
+        : estimateCostUsd(
+            provider.model,
+            res.promptTokens,
+            res.completionTokens,
+            provider.kind
+          );
+      if (!res.cached) allCached = false;
+      totalRetries += res.retriesUsed ?? 0;
 
       const evalOutcome = await evaluateAllAssertionsAsync(combinedRules, res.output, {
         latencyMs: res.latencyMs,
@@ -286,6 +293,8 @@ async function evaluateCell(
       promptTokens: Math.round(totalPromptTok / trials.length),
       completionTokens: Math.round(totalCompTok / trials.length),
       estimatedCostUsd: totalCost,
+      cached: allCached,
+      retriesUsed: totalRetries,
       assertions: lastAssertions,
       passed: passedTrials === trials.length,
       score: avgScore,

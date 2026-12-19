@@ -521,8 +521,13 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                                 </span>
                               )}
                               {cell.cached && (
-                                <span className="px-1 py-0.5 rounded text-[9px] font-mono bg-sky-500/15 text-sky-400">
-                                  CACHE
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                                  {t(locale, 'cachedBadge')}
+                                </span>
+                              )}
+                              {(cell.retriesUsed ?? 0) > 0 && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                                  {cell.retriesUsed} {t(locale, 'retriesBadge')}
                                 </span>
                               )}
                               {cell.trialsCount > 1 && (
@@ -618,6 +623,16 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   <span className="px-1.5 py-0.5 rounded pb-surface border pb-border font-mono text-[10px] pb-muted">
                     {selectedCell.model}
                   </span>
+                  {selectedCell.cached && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+                      {t(locale, 'cachedBadge')} · $0
+                    </span>
+                  )}
+                  {(selectedCell.retriesUsed ?? 0) > 0 && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                      {selectedCell.retriesUsed} {t(locale, 'retriesBadge')}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs pb-muted mt-1 font-mono">
                   {suite.testCases.find((tc) => tc.id === selectedCell.testCaseId)?.name} · TTFT{' '}

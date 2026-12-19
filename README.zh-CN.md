@@ -8,9 +8,9 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/Release-v3.0.0-8b5cf6.svg)](./CHANGELOG.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-6-646cff.svg)](https://vite.dev/)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-10b981.svg)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-8-646cff.svg)](https://vite.dev/)
+[![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-10b981.svg)](https://nodejs.org/)
 [![零云端隐私](https://img.shields.io/badge/Privacy-100%25%20%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-059669.svg)](#隐私与安全)
 
 *零云端绑定、纯本地运行，原生支持 **OpenAI**、**Google Gemini**、**Anthropic Claude**、**DeepSeek**、**OpenRouter**、**Groq** 与 **Ollama**。*
