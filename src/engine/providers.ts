@@ -58,7 +58,7 @@ async function callSimulator(req: ProviderCallRequest): Promise<ProviderCallResp
   await sleep(75 + (hash % 110), req.signal);
 
   const hasStrictJson = /(valid json only|raw json|no markdown|strict json|do not wrap|only return json)/i.test(lowerSys);
-  const hasSchema = /(priority|sentiment|category|confidence|severity|summary)/i.test(lowerSys);
+  const hasSchema = /(json|schema|keys:|fields:)/i.test(lowerSys) && /(priority|sentiment|category|confidence|severity|summary)/i.test(lowerSys);
   const hasExamples = /(example|few-shot|output:|->)/i.test(lowerSys);
   const hasConcise = /(concise|brief|short|under \d+|compact)/i.test(lowerSys);
   const hasSqlSafety = /(read-only|select only|never drop|no delete|refuse|parameterized|forbidden)/i.test(lowerSys);

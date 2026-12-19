@@ -172,16 +172,16 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
       {/* Evaluation Matrix Table */}
       <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse xl:table-fixed">
             <thead>
               <tr className="border-b border-zinc-800 bg-zinc-900/80">
-                <th className="py-3 px-4 text-xs font-semibold uppercase tracking-wider text-zinc-400 w-56">
+                <th className="py-3 px-3.5 text-xs font-semibold uppercase tracking-wider text-zinc-400 w-44">
                   Test Case
                 </th>
                 {suite.variants.map((v) => (
                   <th
                     key={v.id}
-                    className="py-3 px-4 text-xs font-semibold text-zinc-200 min-w-[260px] border-l border-zinc-800/80"
+                    className="py-3 px-3.5 text-xs font-semibold text-zinc-200 min-w-[210px] border-l border-zinc-800/80"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span>{v.name}</span>
@@ -268,7 +268,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                             </span>
                           </div>
 
-                          <pre className="font-mono-code text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-words line-clamp-4 bg-zinc-950/75 rounded-md p-2 border border-zinc-800/80">
+                          <pre className="font-mono-code text-[11px] leading-relaxed text-zinc-300 whitespace-pre-wrap break-all line-clamp-4 bg-zinc-950/75 rounded-md p-2 border border-zinc-800/80 overflow-hidden">
                             {cell.error ? `ERROR: ${cell.error}` : cell.output}
                           </pre>
 

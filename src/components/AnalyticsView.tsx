@@ -151,22 +151,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </text>
 
                 {summaries.map((s, idx) => {
-                  const x = 52 + (s.avgLatencyMs / maxLatency) * 338;
+                  const x = 52 + (s.avgLatencyMs / maxLatency) * 310;
                   const y = 170 - (s.avgScore / 100) * 145;
                   const colors = ['#f43f5e', '#f59e0b', '#34d399', '#818cf8', '#38bdf8'];
                   const fill = colors[idx % colors.length];
+                  const labelOnLeft = x > 280;
+                  const yOffset = idx % 2 === 0 ? -10 : 15;
                   return (
                     <g key={s.variantId}>
                       <circle cx={x} cy={y} r="8" fill={fill} fillOpacity="0.22" />
                       <circle cx={x} cy={y} r="4.5" fill={fill} />
                       <text
-                        x={Math.min(340, x + 9)}
-                        y={y + 3}
+                        x={labelOnLeft ? x - 10 : x + 10}
+                        y={Math.max(16, Math.min(164, y + yOffset))}
+                        textAnchor={labelOnLeft ? 'end' : 'start'}
                         fill="#e4e4e7"
                         fontSize="10.5"
                         fontWeight="600"
                       >
-                        {s.variantName.split('·')[0].trim()} ({s.avgLatencyMs}ms)
+                        {s.variantName.split('·')[0].trim()} ({s.avgLatencyMs}ms, {s.avgScore})
                       </text>
                     </g>
                   );
