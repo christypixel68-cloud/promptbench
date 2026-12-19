@@ -2,6 +2,18 @@
 
 All notable changes to **PromptBench** are documented in this file.
 
+## [3.1.0] - 2026-12-19 — Reliability & Scientific Rigor
+
+### Unified Engine & Evaluation Reliability (P0)
+- **100% Unified Web & CLI Engine**: `cli/promptbench.mjs` now directly executes the TypeScript `src/engine/*` core (`assertions.ts`, `runner.ts`, `providers.ts`, `codecs.ts`, `export.ts`) with zero duplicated evaluation logic, guaranteeing bit-for-bit parity between Web Studio and CI.
+- **Explicit Error on Unknown Assertions & Skipped Score Integrity**: Unknown assertion types now return `status: "error"` (`passed: false`) instead of silently passing, and `skipped` assertions (e.g. `similarity` without `referenceOutput` in non-strict mode) are excluded from the weighted score denominator.
+- **Split Evaluation Spend vs. Invariant Unit Request Cost**: Separated `totalCostUsd` (actual evaluation run spend), `avgRequestCostUsd` (single-request unit cost, strictly invariant across `1×`/`3×`/`5×` repeats), `costPer100kUsd` (projected monthly/100k rate), `costPerSuccessUsd` (**Cost per Successful Task**), `judgeCostUsd`, and `cacheSavingsUsd`, plus optional `--budget <usd>` auto-stop caps.
+- **Full Per-Trial Preservation & First-Failure Diagnostics**: Every repeat trial now stores its full `AssertionOutcome[]`, output, latency, and cost. Flaky cells (`Trial #1 ❌`, `Trial #2 ✅`, `Trial #3 ✅`) automatically surface the **first failing trial** in both the Cell Inspector (with interactive per-trial tabs) and SARIF/JUnit/CSV exports.
+- **3 Run Modes (`debug` / `standard` / `strict`) & Cache Isolation**: Multi-run stability sampling (`repeat > 1`) and `testProviderConnection()` now bypass cache automatically; cache keys include `maxTokens` and `topP`; and cached `1ms` responses are excluded from real model speed (`fastest`) rankings.
+- **Credible LLM-as-a-Judge Error Handling**: Live LLM Judge timeouts, HTTP errors, or malformed outputs now explicitly return `status: "error"` (`source: "judge-error"`, `passed: false`) instead of silently falling back to a passing heuristic score; trivial stub outputs (e.g. `"hello"`) are rejected by local heuristics.
+- **Exact Experiment Baseline Identity & 5 CI Gate Modes**: Regression matching now binds `(suiteId, variantId, providerId, model, testCaseId)` so switching models marks cells as `NEW MODEL` instead of false regressions. Added `--gate-mode best|all|selected|baseline|critical`, `--variant`, `--max-regressions`, `--max-p95-latency`, and `--max-cost`.
+- **Read-Only Share Preview Gate & Memory-Only Default API Keys**: `#pb=` links now open a Read-Only Security Preview Modal (disabling `js-eval` by default on untrusted suites), API keys stay in volatile tab memory by default (`persistApiKeys = false`) with 1-click purge, and exports/errors automatically redact secret tokens.
+
 ## [3.0.0] - 2026-12-19
 
 ### Security & Engine Hardening

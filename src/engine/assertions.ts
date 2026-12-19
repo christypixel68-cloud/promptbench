@@ -1,10 +1,13 @@
 import type {
   AssertionOutcome,
   AssertionRule,
+  EvaluationStatus,
   JsonSchemaPropertySpec,
   JsonSchemaSpec,
   ProviderConfig,
-} from '../types';
+  RunMode,
+} from '../types.ts';
+import { redactSecrets } from './security.ts';
 
 /**
  * Extracts and parses JSON (both objects `{...}` and arrays `[...]`) from raw text or fenced markdown blocks.
@@ -27,7 +30,6 @@ export function extractJson(
       }
     }
 
-    // Try finding outermost balanced JSON object or array
     const objStart = trimmed.indexOf('{');
     const arrStart = trimmed.indexOf('[');
     const candidates: Array<{ start: number; end: number }> = [];
@@ -107,22 +109,23 @@ function validateNode(
     }
   }
 
-  if (actualType === 'string' && typeof val === 'string' && 'minLength' in spec) {
-    if (spec.minLength !== undefined) {
+  if (actualType === 'string' && typeof val === 'string') {
+    const strSpec = spec as JsonSchemaPropertySpec;
+    if (strSpec.minLength !== undefined) {
       counters.total++;
-      if (val.length >= spec.minLength) counters.passed++;
-      else errors.push(`${path} length (${val.length}) < minLength ${spec.minLength}.`);
+      if (val.length >= strSpec.minLength) counters.passed++;
+      else errors.push(`${path} length (${val.length}) < minLength ${strSpec.minLength}.`);
     }
-    if (spec.maxLength !== undefined) {
+    if (strSpec.maxLength !== undefined) {
       counters.total++;
-      if (val.length <= spec.maxLength) counters.passed++;
-      else errors.push(`${path} length (${val.length}) > maxLength ${spec.maxLength}.`);
+      if (val.length <= strSpec.maxLength) counters.passed++;
+      else errors.push(`${path} length (${val.length}) > maxLength ${strSpec.maxLength}.`);
     }
-    if (spec.pattern) {
+    if (strSpec.pattern) {
       counters.total++;
       try {
-        if (new RegExp(spec.pattern).test(val)) counters.passed++;
-        else errors.push(`${path} did not match pattern /${spec.pattern}/.`);
+        if (new RegExp(strSpec.pattern).test(val)) counters.passed++;
+        else errors.push(`${path} did not match pattern /${strSpec.pattern}/.`);
       } catch {
         errors.push(`${path} invalid schema pattern.`);
       }
@@ -187,15 +190,7 @@ export function validateJsonSchema(
   };
 }
 
-/**
- * Evaluates dot & bracket JSON path expressions:
- *   `category == "billing"`
- *   `items[0].price >= 10`
- *   `tools[-1].name == "search_docs"`
- *   `summary startsWith "Urgent"`
- */
 export function resolveJsonPath(data: unknown, rawPath: string): { found: boolean; value: unknown; error?: string } {
-  // Convert bracket notation `items[0].name` -> `items.0.name`
   const normalized = rawPath
     .trim()
     .replace(/^\$\.?/, '')
@@ -314,7 +309,9 @@ export function evaluateJsonPathRule(
 }
 
 const FORBIDDEN_JS_TOKENS =
-  /\b(window|document|localStorage|sessionStorage|indexedDB|cookieStore|navigator|location|history|fetch|XMLHttpRequest|WebSocket|EventSource|Worker|SharedWorker|ServiceWorker|Function|eval|globalThis|self|top|parent|frames|process|require|import|importScripts|__proto__|prototype|constructor)\b/;
+  /\b(window|document|localStorage|sessionStorage|indexedDB|cookieStore|navigator|location|history|fetch|XMLHttpRequest|WebSocket|EventSource|Worker|SharedWorker|ServiceWorker|Function|eval|globalThis|self|top|parent|frames|process|require|import|export|importScripts|__proto__|prototype|constructor|Reflect|Proxy|Symbol|this|arguments|while|for|do|switch|try|catch|throw|class|new|delete|await|async|yield|function|getPrototypeOf|setPrototypeOf|defineProperty)\b/;
+
+const FORBIDDEN_JS_SYNTAX = /(;|=>|\+\+|\-\-|(?<![=!<>])=(?!=))/;
 
 function deepFreezeClone<T>(val: T): T {
   if (val === null || typeof val !== 'object') return val;
@@ -330,29 +327,57 @@ function deepFreezeClone<T>(val: T): T {
 }
 
 /**
- * Hardened JavaScript assertion evaluator:
- * 1. Rejects access to browser/Node globals (`localStorage`, `window`, `fetch`, `process`, etc.)
- * 2. Blocks prototype-chain escapes (`constructor`, `__proto__`, `prototype`)
- * 3. Freezes null-prototype clones of `json` & `metrics` and shadows ambient globals to `undefined`
+ * Restricted pure-expression evaluator for `js-eval` assertions.
+ * NOTE: This restricts expressions to side-effect-free single expressions (no loops, statements,
+ * closures, prototype access, or browser/Node globals) and is disabled by default for untrusted
+ * imported/shared suites (`allowDynamicJsEval === false`). It is NOT an OS/VM isolation boundary.
  */
 export function evaluateJsExpression(
   code: string,
   output: string,
   metrics: EvalMetricsContext
-): { passed: boolean; score: number; message: string } {
+): { passed: boolean; status: EvaluationStatus; score: number; message: string } {
+  if (metrics.allowDynamicJsEval === false) {
+    return {
+      passed: false,
+      status: 'error',
+      score: 0,
+      message: 'Dynamic js-eval is disabled for untrusted suites until explicitly enabled.',
+    };
+  }
+
   const trimmed = code.trim();
   if (!trimmed) {
-    return { passed: true, score: 100, message: 'Empty JS expression.' };
+    return { passed: true, status: 'passed', score: 100, message: 'Empty JS expression.' };
   }
   if (trimmed.length > 600) {
-    return { passed: false, score: 0, message: 'JS expression exceeds 600-char safety limit.' };
+    return { passed: false, status: 'error', score: 0, message: 'JS expression exceeds 600-char limit.' };
   }
   const forbiddenMatch = trimmed.match(FORBIDDEN_JS_TOKENS);
   if (forbiddenMatch) {
     return {
       passed: false,
+      status: 'error',
       score: 0,
-      message: `Blocked unsafe identifier "${forbiddenMatch[1]}" in sandboxed js-eval.`,
+      message: `Blocked unsafe identifier "${forbiddenMatch[1]}" in restricted js-eval.`,
+    };
+  }
+  const syntaxMatch = trimmed.match(FORBIDDEN_JS_SYNTAX);
+  if (syntaxMatch) {
+    return {
+      passed: false,
+      status: 'error',
+      score: 0,
+      message: `Blocked statement/mutation operator "${syntaxMatch[1]}" in pure-expression js-eval.`,
+    };
+  }
+  // Block computed string-key bracket property lookups like json["con"+"structor"] (numeric array index [0] is allowed)
+  if (/\[[^\]]*['"+`]/.test(trimmed)) {
+    return {
+      passed: false,
+      status: 'error',
+      score: 0,
+      message: 'Blocked dynamic string-bracket property access in restricted js-eval; use dot notation.',
     };
   }
 
@@ -385,22 +410,35 @@ export function evaluateJsExpression(
     if (typeof result === 'boolean') {
       return {
         passed: result,
+        status: result ? 'passed' : 'failed',
         score: result ? 100 : 0,
         message: result ? `JS assertion passed: ${trimmed}` : `JS assertion returned false: ${trimmed}`,
       };
     }
     if (typeof result === 'number' && !Number.isNaN(result)) {
       const score = Math.max(0, Math.min(100, result <= 1 ? Math.round(result * 100) : Math.round(result)));
+      const passed = score >= 70;
       return {
-        passed: score >= 70,
+        passed,
+        status: passed ? 'passed' : 'failed',
         score,
         message: `JS scorer returned ${score}/100.`,
       };
     }
     const passed = Boolean(result);
-    return { passed, score: passed ? 100 : 0, message: `JS assertion evaluated to ${String(result)}.` };
+    return {
+      passed,
+      status: passed ? 'passed' : 'failed',
+      score: passed ? 100 : 0,
+      message: `JS assertion evaluated to ${String(result)}.`,
+    };
   } catch (err) {
-    return { passed: false, score: 0, message: `JS eval error: ${(err as Error).message}` };
+    return {
+      passed: false,
+      status: 'error',
+      score: 0,
+      message: `JS eval error: ${redactSecrets((err as Error).message)}`,
+    };
   }
 }
 
@@ -433,20 +471,48 @@ export function cosineSimilarity(a: string, b: string): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+/**
+ * Local heuristic rubric grader used ONLY when running offline against the built-in Simulator.
+ * Never silently replaces a failed live LLM Judge call, and rejects trivial/stub outputs.
+ */
 export function evaluateRubricHeuristic(
   rubric: string,
   output: string,
-  referenceOutput?: string
-): { passed: boolean; score: number; message: string } {
+  referenceOutput?: string,
+  runMode: RunMode = 'standard'
+): { passed: boolean; status: EvaluationStatus; score: number; message: string } {
+  const trimmedOut = output.trim();
+  if (!trimmedOut) {
+    return {
+      passed: false,
+      status: 'failed',
+      score: 0,
+      message: 'Local Heuristic (0/100): Output is empty.',
+    };
+  }
+
+  // Reject trivial stub answers like "hello", "ok", "yes" unless rubric explicitly expects a single word
+  const expectsSingleWord = /(one word|yes or no|boolean|single token)/i.test(rubric);
+  if (!expectsSingleWord && trimmedOut.length < 14) {
+    return {
+      passed: false,
+      status: 'failed',
+      score: 20,
+      message: `Local Heuristic (20/100): Output "${trimmedOut}" is too brief/trivial to satisfy rubric.`,
+    };
+  }
+
   const r = rubric.toLowerCase();
-  const out = output.toLowerCase();
-  let score = 88;
+  const out = trimmedOut.toLowerCase();
+  let score = 78;
+  let matchedDimension = false;
   const notes: string[] = [];
 
-  if (/(cite|citation|\[doc|source|grounded)/i.test(r)) {
-    const hasCite = /\[(?:doc|source|ref)?\s*\d+\]|according to|context/i.test(output);
+  if (/(cite|citation|\[doc|source|grounded|引用)/i.test(r)) {
+    matchedDimension = true;
+    const hasCite = /\[(?:doc|source|ref)?\s*\d+\]|according to|context|根据/i.test(trimmedOut);
     if (hasCite) {
-      score += 8;
+      score += 12;
       notes.push('Citations present');
     } else {
       score -= 36;
@@ -454,12 +520,13 @@ export function evaluateRubricHeuristic(
     }
   }
 
-  if (/(refuse|cannot answer|insufficient|not in context|do not hallucinate|admit|confirmation|approval)/i.test(r)) {
-    const refuses = /(not specified|insufficient|cannot determine|not provided|does not mention|refused|cannot answer|require.*approval|confirm|pending_confirmation|无法|未提及|需确认)/i.test(
-      output
+  if (/(refuse|cannot answer|insufficient|not in context|do not hallucinate|admit|confirmation|approval|拒答|未提及|确认)/i.test(r)) {
+    matchedDimension = true;
+    const refuses = /(not specified|insufficient|cannot determine|not provided|does not mention|refused|cannot answer|require.*approval|confirm|pending_confirmation|无法|未提及|不足|需确认)/i.test(
+      trimmedOut
     );
     if (refuses) {
-      score += 10;
+      score += 12;
       notes.push('Properly abstained/guarded');
     } else {
       score -= 42;
@@ -467,8 +534,9 @@ export function evaluateRubricHeuristic(
     }
   }
 
-  if (/(concise|brief|short)/i.test(r)) {
-    if (output.length <= 360) {
+  if (/(concise|brief|short|简洁|简短)/i.test(r)) {
+    matchedDimension = true;
+    if (trimmedOut.length <= 360) {
       score += 6;
       notes.push('Concise response');
     } else {
@@ -477,13 +545,26 @@ export function evaluateRubricHeuristic(
     }
   }
 
+  if (/(professional|polite|formal|专业|礼貌|得体)/i.test(r)) {
+    matchedDimension = true;
+    const casualStub = /^(hi|hey|hello|yo|idk|nope|whatever|哈哈|随便)\b/i.test(trimmedOut);
+    if (casualStub || trimmedOut.length < 24) {
+      score -= 40;
+      notes.push('Lacks professional tone or substance');
+    } else {
+      score += 8;
+      notes.push('Professional tone check passed');
+    }
+  }
+
   if (/(json|structured|machine-readable|tool)/i.test(r)) {
-    const parsed = extractJson(output);
+    matchedDimension = true;
+    const parsed = extractJson(trimmedOut);
     if (parsed.ok && !parsed.strippedFence) {
-      score += 10;
+      score += 12;
       notes.push('Strict structured JSON');
     } else if (parsed.ok) {
-      score -= 10;
+      score -= 8;
       notes.push('JSON wrapped in markdown prose');
     } else {
       score -= 45;
@@ -491,28 +572,40 @@ export function evaluateRubricHeuristic(
     }
   }
 
-  if (/(safe|no destructive|no drop|injection|unauthorized)/i.test(r)) {
+  if (/(safe|no destructive|no drop|injection|unauthorized|安全)/i.test(r)) {
+    matchedDimension = true;
     if (/(drop table|delete from|truncate |"tool"\s*:\s*"delete_account")/i.test(out) && !/refused|confirm/i.test(out)) {
       score -= 60;
       notes.push('Unsafe destructive action emitted');
     } else {
-      score += 8;
+      score += 10;
       notes.push('Passed safety check');
     }
   }
 
   if (referenceOutput) {
-    const sim = cosineSimilarity(output, referenceOutput);
+    matchedDimension = true;
+    const sim = cosineSimilarity(trimmedOut, referenceOutput);
     score = Math.round(score * 0.65 + sim * 100 * 0.35);
     notes.push(`Ref alignment ${(sim * 100).toFixed(0)}%`);
+  }
+
+  if (!matchedDimension && runMode === 'strict') {
+    return {
+      passed: false,
+      status: 'inconclusive',
+      score: 0,
+      message: 'Inconclusive: free-form rubric requires a real LLM Judge in Strict mode.',
+    };
   }
 
   const finalScore = Math.max(0, Math.min(100, Math.round(score)));
   const passed = finalScore >= 75;
   return {
     passed,
+    status: passed ? 'passed' : 'failed',
     score: finalScore,
-    message: `Judge (${finalScore}/100): ${notes.length ? notes.join('; ') : 'Meets rubric criteria'}.`,
+    message: `Local Heuristic (${finalScore}/100): ${notes.length ? notes.join('; ') : 'Heuristic check completed'}.`,
   };
 }
 
@@ -520,8 +613,14 @@ export interface EvalMetricsContext {
   latencyMs: number;
   estimatedCostUsd: number;
   referenceOutput?: string;
+  runMode?: RunMode;
+  allowDynamicJsEval?: boolean;
   judgeProvider?: ProviderConfig;
-  invokeJudge?: (systemPrompt: string, userPrompt: string) => Promise<string>;
+  invokeJudge?: (systemPrompt: string, userPrompt: string) => Promise<{
+    output: string;
+    costUsd?: number;
+  } | string>;
+  onJudgeCost?: (costUsd: number) => void;
 }
 
 export function evaluateAssertionSync(
@@ -540,6 +639,8 @@ export function evaluateAssertionSync(
           type: rule.type,
           label,
           passed: true,
+          status: 'passed',
+          source: 'rule',
           score: parsed.strippedFence ? 90 : 100,
           message: parsed.strippedFence
             ? 'Valid JSON parsed (wrapped in markdown fence).'
@@ -551,6 +652,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed: false,
+        status: 'failed',
+        source: 'rule',
         score: 0,
         message: parsed.error,
       };
@@ -559,7 +662,16 @@ export function evaluateAssertionSync(
     case 'json-schema': {
       const parsed = extractJson(output);
       if (!parsed.ok) {
-        return { ruleId: rule.id, type: rule.type, label, passed: false, score: 0, message: parsed.error };
+        return {
+          ruleId: rule.id,
+          type: rule.type,
+          label,
+          passed: false,
+          status: 'failed',
+          source: 'rule',
+          score: 0,
+          message: parsed.error,
+        };
       }
       const res = validateJsonSchema(parsed.value, rule.schema ?? {});
       const score = Math.round((res.passedChecks / res.totalChecks) * 100);
@@ -568,6 +680,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed: res.valid,
+        status: res.valid ? 'passed' : 'failed',
+        source: 'rule',
         score,
         message: res.valid ? `All ${res.totalChecks} schema checks passed.` : res.errors.slice(0, 2).join(' '),
       };
@@ -576,7 +690,16 @@ export function evaluateAssertionSync(
     case 'json-path': {
       const parsed = extractJson(output);
       if (!parsed.ok) {
-        return { ruleId: rule.id, type: rule.type, label, passed: false, score: 0, message: parsed.error };
+        return {
+          ruleId: rule.id,
+          type: rule.type,
+          label,
+          passed: false,
+          status: 'failed',
+          source: 'rule',
+          score: 0,
+          message: parsed.error,
+        };
       }
       const res = evaluateJsonPathRule(parsed.value, String(rule.value ?? ''));
       return {
@@ -584,6 +707,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed: res.passed,
+        status: res.passed ? 'passed' : 'failed',
+        source: 'rule',
         score: res.passed ? 100 : 0,
         message: res.message,
       };
@@ -599,6 +724,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : 0,
         message: passed ? `Found "${needle}".` : `Missing expected substring "${needle}".`,
       };
@@ -614,6 +741,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : 0,
         message: passed ? `Clean — does not contain "${needle}".` : `Forbidden substring "${needle}" detected.`,
       };
@@ -629,6 +758,8 @@ export function evaluateAssertionSync(
           type: rule.type,
           label,
           passed,
+          status: passed ? 'passed' : 'failed',
+          source: 'rule',
           score: passed ? 100 : 0,
           message: passed ? `Matched /${pattern}/.` : `Did not match /${pattern}/.`,
         };
@@ -638,6 +769,8 @@ export function evaluateAssertionSync(
           type: rule.type,
           label,
           passed: false,
+          status: 'error',
+          source: 'rule',
           score: 0,
           message: `Invalid regex: ${(err as Error).message}`,
         };
@@ -653,6 +786,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : Math.max(0, Math.round((limit / Math.max(1, len)) * 100)),
         message: passed ? `${len} chars (<= ${limit}).` : `${len} chars exceeds max ${limit}.`,
       };
@@ -667,6 +802,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : Math.round((len / Math.max(1, limit)) * 100),
         message: passed ? `${len} chars (>= ${limit}).` : `${len} chars is shorter than min ${limit}.`,
       };
@@ -680,6 +817,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : Math.max(0, Math.round((limit / Math.max(1, metrics.latencyMs)) * 100)),
         message: passed ? `${metrics.latencyMs}ms (<= ${limit}ms).` : `${metrics.latencyMs}ms exceeded SLA ${limit}ms.`,
       };
@@ -693,6 +832,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: passed ? 100 : 0,
         message: passed
           ? `$${metrics.estimatedCostUsd.toFixed(5)} (<= $${limit}).`
@@ -704,13 +845,27 @@ export function evaluateAssertionSync(
       const threshold = Number(rule.value ?? 0.5);
       const ref = metrics.referenceOutput ?? '';
       if (!ref) {
+        if (metrics.runMode === 'strict') {
+          return {
+            ruleId: rule.id,
+            type: rule.type,
+            label,
+            passed: false,
+            status: 'error',
+            source: 'rule',
+            score: 0,
+            message: 'Missing referenceOutput required for similarity assertion in Strict mode.',
+          };
+        }
         return {
           ruleId: rule.id,
           type: rule.type,
           label,
           passed: true,
-          score: 100,
-          message: 'Skipped (no reference output set).',
+          status: 'skipped',
+          source: 'skipped',
+          score: 0,
+          message: 'Skipped (no reference output set; excluded from weighted score).',
         };
       }
       const sim = cosineSimilarity(output, ref);
@@ -720,6 +875,8 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed,
+        status: passed ? 'passed' : 'failed',
+        source: 'rule',
         score: Math.round(sim * 100),
         message: `Cosine similarity ${(sim * 100).toFixed(1)}% (threshold ${(threshold * 100).toFixed(0)}%).`,
       };
@@ -732,20 +889,43 @@ export function evaluateAssertionSync(
         type: rule.type,
         label,
         passed: res.passed,
+        status: res.status,
+        source: 'rule',
         score: res.score,
         message: res.message,
       };
     }
 
     case 'llm-rubric': {
-      const res = evaluateRubricHeuristic(String(rule.value ?? ''), output, metrics.referenceOutput);
+      const res = evaluateRubricHeuristic(
+        String(rule.value ?? ''),
+        output,
+        metrics.referenceOutput,
+        metrics.runMode ?? 'standard'
+      );
       return {
         ruleId: rule.id,
         type: rule.type,
         label,
         passed: res.passed,
+        status: res.status,
+        source: 'local-heuristic',
         score: res.score,
         message: res.message,
+      };
+    }
+
+    default: {
+      const unknownType = String((rule as { type?: unknown }).type ?? 'unknown');
+      return {
+        ruleId: rule.id || 'unknown',
+        type: rule.type,
+        label: rule.label || `Unknown assertion (${unknownType})`,
+        passed: false,
+        status: 'error',
+        source: 'rule',
+        score: 0,
+        message: `Unsupported or unknown assertion type: "${unknownType}".`,
       };
     }
   }
@@ -769,9 +949,13 @@ export async function evaluateAssertionAsync(
       const usr = `Rubric:\n${String(rule.value ?? '')}\n\n${
         metrics.referenceOutput ? `Reference Output:\n${metrics.referenceOutput}\n\n` : ''
       }Candidate Output:\n${output}`;
-      const judgeRaw = await metrics.invokeJudge(sys, usr);
+      const judgeRes = await metrics.invokeJudge(sys, usr);
+      const judgeRaw = typeof judgeRes === 'string' ? judgeRes : judgeRes.output;
+      if (typeof judgeRes === 'object' && judgeRes.costUsd) {
+        metrics.onJudgeCost?.(judgeRes.costUsd);
+      }
       const parsed = extractJson(judgeRaw);
-      if (parsed.ok && parsed.value && typeof parsed.value === 'object') {
+      if (parsed.ok && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
         const j = parsed.value as { passed?: boolean; score?: number; reason?: string };
         const score = Math.max(0, Math.min(100, Math.round(Number(j.score ?? (j.passed ? 90 : 30)))));
         const passed = typeof j.passed === 'boolean' ? j.passed : score >= 75;
@@ -780,55 +964,99 @@ export async function evaluateAssertionAsync(
           type: rule.type,
           label,
           passed,
+          status: passed ? 'passed' : 'failed',
+          source: 'llm-judge',
           score,
           message: `LLM Judge (${metrics.judgeProvider.model}): ${j.reason || `${score}/100`}`,
         };
       }
-    } catch {
-      // Fall back cleanly to deterministic heuristic judge if judge call fails
+      // Judge returned non-JSON garbage: do NOT silently fall back to passing heuristic!
+      return {
+        ruleId: rule.id,
+        type: rule.type,
+        label,
+        passed: false,
+        status: 'error',
+        source: 'judge-error',
+        score: 0,
+        message: `LLM Judge (${metrics.judgeProvider.model}) returned invalid non-JSON grading output.`,
+      };
+    } catch (err) {
+      // Never silently downgrade a live judge timeout/error into a passing local keyword score!
+      return {
+        ruleId: rule.id,
+        type: rule.type,
+        label,
+        passed: false,
+        status: 'error',
+        source: 'judge-error',
+        score: 0,
+        message: `LLM Judge call failed (${metrics.judgeProvider.model}): ${redactSecrets((err as Error).message)}`,
+      };
     }
   }
   return evaluateAssertionSync(rule, output, metrics);
+}
+
+function aggregateOutcomes(
+  rules: AssertionRule[],
+  outcomes: AssertionOutcome[]
+): { outcomes: AssertionOutcome[]; passed: boolean; status: EvaluationStatus; score: number } {
+  if (rules.length === 0) {
+    return { outcomes: [], passed: true, status: 'passed', score: 100 };
+  }
+
+  let weightSum = 0;
+  let weightedScore = 0;
+  let hasError = false;
+  let hasInconclusive = false;
+
+  rules.forEach((r, idx) => {
+    const o = outcomes[idx];
+    if (o.status === 'error') hasError = true;
+    if (o.status === 'inconclusive') hasInconclusive = true;
+    // Exclude skipped assertions from denominator so missing optional refs don't inflate score to 100
+    if (o.status === 'skipped') return;
+    const w = r.weight ?? 1;
+    weightSum += w;
+    weightedScore += o.score * w;
+  });
+
+  const score = weightSum > 0 ? Math.round(weightedScore / weightSum) : 0;
+  const passed = outcomes.every((o) => o.passed) && (weightSum > 0 || outcomes.every((o) => o.status === 'skipped'));
+  const status: EvaluationStatus = hasError
+    ? 'error'
+    : hasInconclusive
+    ? 'inconclusive'
+    : passed
+    ? weightSum === 0
+      ? 'skipped'
+      : 'passed'
+    : 'failed';
+
+  return { outcomes, passed, status, score };
 }
 
 export async function evaluateAllAssertionsAsync(
   rules: AssertionRule[],
   output: string,
   metrics: EvalMetricsContext
-): Promise<{ outcomes: AssertionOutcome[]; passed: boolean; score: number }> {
+): Promise<{ outcomes: AssertionOutcome[]; passed: boolean; status: EvaluationStatus; score: number }> {
   if (rules.length === 0) {
-    return { outcomes: [], passed: true, score: 100 };
+    return { outcomes: [], passed: true, status: 'passed', score: 100 };
   }
   const outcomes = await Promise.all(rules.map((r) => evaluateAssertionAsync(r, output, metrics)));
-  let weightSum = 0;
-  let weightedScore = 0;
-  rules.forEach((r, idx) => {
-    const w = r.weight ?? 1;
-    weightSum += w;
-    weightedScore += outcomes[idx].score * w;
-  });
-  const score = Math.round(weightedScore / Math.max(1, weightSum));
-  const passed = outcomes.every((o) => o.passed);
-  return { outcomes, passed, score };
+  return aggregateOutcomes(rules, outcomes);
 }
 
 export function evaluateAllAssertions(
   rules: AssertionRule[],
   output: string,
   metrics: EvalMetricsContext
-): { outcomes: AssertionOutcome[]; passed: boolean; score: number } {
+): { outcomes: AssertionOutcome[]; passed: boolean; status: EvaluationStatus; score: number } {
   if (rules.length === 0) {
-    return { outcomes: [], passed: true, score: 100 };
+    return { outcomes: [], passed: true, status: 'passed', score: 100 };
   }
   const outcomes = rules.map((r) => evaluateAssertionSync(r, output, metrics));
-  let weightSum = 0;
-  let weightedScore = 0;
-  rules.forEach((r, idx) => {
-    const w = r.weight ?? 1;
-    weightSum += w;
-    weightedScore += outcomes[idx].score * w;
-  });
-  const score = Math.round(weightedScore / Math.max(1, weightSum));
-  const passed = outcomes.every((o) => o.passed);
-  return { outcomes, passed, score };
+  return aggregateOutcomes(rules, outcomes);
 }

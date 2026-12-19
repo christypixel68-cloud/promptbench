@@ -1,4 +1,4 @@
-import type { DiffSegment } from '../types';
+import type { DiffSegment } from '../types.ts';
 
 function tokenize(text: string, mode: 'word' | 'line'): string[] {
   if (!text) return [];

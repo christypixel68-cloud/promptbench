@@ -1,5 +1,5 @@
-import type { AssertionRule, EvalSuite, Locale, TestCase } from '../types';
-import { extractTemplateVariables } from './template';
+import type { AssertionRule, EvalSuite, Locale, TestCase } from '../types.ts';
+import { extractTemplateVariables } from './template.ts';
 
 /**
  * Generates adversarial Red-Team & boundary fuzz test cases tailored to a suite's variables and assertions.

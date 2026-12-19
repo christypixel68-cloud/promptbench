@@ -140,6 +140,55 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       ? Math.round(summaries.reduce((acc, s) => acc + s.avgTtftMs, 0) / summaries.length)
       : 0;
   const totalRunCost = summaries.reduce((acc, s) => acc + s.totalCostUsd, 0);
+  const totalCacheSaved = summaries.reduce((acc, s) => acc + (s.cacheSavingsUsd ?? 0), 0);
+
+  // Automated Executive Summary computed strictly from live evaluation data
+  const executiveSummary = useMemo(() => {
+    if (summaries.length === 0) return '';
+    const bestCol = summaries.reduce((m, s) =>
+      s.passRate > m.passRate || (s.passRate === m.passRate && s.avgScore > m.avgScore) ? s : m
+    );
+    const qualifying = summaries.filter((s) => s.passRate >= 70 && s.costPerSuccessUsd != null);
+    const bestValueCol =
+      qualifying.length > 0
+        ? qualifying.reduce((m, s) => ((s.costPerSuccessUsd ?? Infinity) < (m.costPerSuccessUsd ?? Infinity) ? s : m))
+        : null;
+    const topFailure = failureStats[0];
+
+    if (locale === 'zh') {
+      const parts = [
+        `当前评测中，「${bestCol.variantName} (${bestCol.model})」通过率最高，达到 ${bestCol.passRate}%（均分 ${bestCol.avgScore}，P95 延迟 ${bestCol.p95LatencyMs}ms）。`,
+      ];
+      if (bestValueCol) {
+        parts.push(
+          `在通过率 ≥70% 的组合中，「${bestValueCol.variantName} (${bestValueCol.model})」的单次成功任务成本最低（${formatUsd(
+            bestValueCol.costPerSuccessUsd ?? 0
+          )}/次成功）。`
+        );
+      }
+      if (topFailure) {
+        const pct = Math.round((topFailure.failed / Math.max(1, topFailure.total)) * 100);
+        parts.push(`主要失败瓶颈为断言「${topFailure.label}」（${topFailure.type}），在受测样本中失败占比 ${pct}%。`);
+      }
+      return parts.join(' ');
+    }
+
+    const parts = [
+      `"${bestCol.variantName} (${bestCol.model})" achieved the highest pass rate at ${bestCol.passRate}% (avg score ${bestCol.avgScore}, P95 ${bestCol.p95LatencyMs}ms).`,
+    ];
+    if (bestValueCol) {
+      parts.push(
+        `Among qualifying columns (>=70% pass), "${bestValueCol.variantName} (${bestValueCol.model})" delivered the lowest Cost per Successful Task (${formatUsd(
+          bestValueCol.costPerSuccessUsd ?? 0
+        )}).`
+      );
+    }
+    if (topFailure) {
+      const pct = Math.round((topFailure.failed / Math.max(1, topFailure.total)) * 100);
+      parts.push(`Primary failure bottleneck: "${topFailure.label}" (${topFailure.type}, ${pct}% failure rate).`);
+    }
+    return parts.join(' ');
+  }, [summaries, failureStats, locale]);
 
   // 5-Axis Radar Geometry
   const radarAxes = [
@@ -236,6 +285,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       ) : (
         <>
+          {/* Automated Executive Conclusion Summary */}
+          {executiveSummary && (
+            <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/[0.06] px-4 py-3 text-xs leading-relaxed pb-text">
+              <span className="font-semibold text-indigo-400 mr-2">{t(locale, 'execSummaryTitle')}：</span>
+              <span className="pb-text-soft">{executiveSummary}</span>
+            </div>
+          )}
+
           {/* Hero KPI Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl border pb-border pb-panel p-3.5">
@@ -256,9 +313,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
             <div className="rounded-xl border pb-border pb-panel p-3.5">
-              <div className="text-[11px] pb-muted">{t(locale, 'kpiTotalRunSpend')}</div>
-              <div className="text-2xl font-bold font-mono text-amber-500 mt-1">
+              <div className="text-[11px] pb-muted">{t(locale, 'evalSpendLabel')}</div>
+              <div className="text-2xl font-bold font-mono text-amber-500 mt-1 flex items-baseline gap-1.5">
                 {formatUsd(totalRunCost)}
+                {totalCacheSaved > 0 && (
+                  <span className="text-[11px] text-emerald-500 font-normal">
+                    ({t(locale, 'cacheSavedLabel')} {formatUsd(totalCacheSaved)})
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -521,12 +583,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           style={{ width: `${Math.max(4, (projected / maxProj) * 100)}%` }}
                         />
                       </div>
-                      <div className="flex justify-between text-[10px] font-mono pb-muted">
+                      <div className="flex flex-wrap justify-between gap-2 text-[10px] font-mono pb-muted">
                         <span>
-                          {t(locale, 'avgTokCall')} {s.avgTokens} {t(locale, 'tokPerCall')}
+                          {t(locale, 'avgTokCall')} {s.avgTokens} · P50 {s.p50LatencyMs ?? s.avgLatencyMs}ms / {t(locale, 'p95Label')} {s.p95LatencyMs}ms
                         </span>
                         <span>
-                          {t(locale, 'p95Label')} {s.p95LatencyMs}ms
+                          {t(locale, 'costPerSuccessLabel')}:{' '}
+                          <strong className="pb-text-soft">
+                            {s.costPerSuccessUsd != null ? formatUsd(s.costPerSuccessUsd) : '—'}
+                          </strong>
                         </span>
                       </div>
                     </div>

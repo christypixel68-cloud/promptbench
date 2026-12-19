@@ -1,5 +1,6 @@
-import type { CellEvalResult, ColumnSummary, EvalSuite } from '../types';
-import { formatUsd } from './tokens';
+import type { AssertionOutcome, CellEvalResult, ColumnSummary, EvalSuite } from '../types.ts';
+import { redactSecrets } from './security.ts';
+import { formatUsd } from './tokens.ts';
 
 export function generateMarkdownReport(
   suite: EvalSuite,
@@ -18,16 +19,22 @@ export function generateMarkdownReport(
   lines.push('');
   lines.push('## Variant × Model Leaderboard');
   lines.push('');
-  lines.push('| Variant | Model | Pass Rate | Delta | Score | Consistency | TTFT / Latency | Est. 100k Calls |');
-  lines.push('| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
+  lines.push(
+    '| Variant | Model | Pass Rate | Delta | Score | Consistency | P50 / P95 Lat | Cost / Success | Est. 100k Calls |'
+  );
+  lines.push('| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
 
   for (const s of summaries) {
     const delta = baseline ? Math.round((s.passRate - baseline.passRate) * 10) / 10 : 0;
     const deltaStr =
       s.columnKey === baseline?.columnKey ? 'baseline' : delta > 0 ? `+${delta}%` : `${delta}%`;
     const badge = s.badges.includes('best-quality') ? ' 🏆' : s.badges.includes('fastest') ? ' ⚡' : '';
+    const cpsStr =
+      s.costPerSuccessUsd !== null && s.costPerSuccessUsd !== undefined
+        ? formatUsd(s.costPerSuccessUsd)
+        : '—';
     lines.push(
-      `| **${s.variantName}**${badge} | \`${s.model}\` | ${s.passed}/${s.total} (${s.passRate}%) | ${deltaStr} | ${s.avgScore}/100 | ${s.avgConsistency}% | ${s.avgTtftMs}ms / ${s.avgLatencyMs}ms | ${formatUsd(s.costPer100kUsd)} |`
+      `| **${s.variantName}**${badge} | \`${s.model}\` | ${s.passed}/${s.total} (${s.passRate}%) | ${deltaStr} | ${s.avgScore}/100 | ${s.avgConsistency}% | ${s.p50LatencyMs ?? s.avgLatencyMs}ms / ${s.p95LatencyMs}ms | ${cpsStr} | ${formatUsd(s.costPer100kUsd)} |`
     );
   }
 
@@ -49,8 +56,8 @@ export function generateMarkdownReport(
   }
 
   lines.push('');
-  lines.push('> Generated locally with **PromptBench v3** (zero cloud lock-in).');
-  return lines.join('\n');
+  lines.push('> Generated locally with **PromptBench v3.1** (zero cloud lock-in).');
+  return redactSecrets(lines.join('\n'));
 }
 
 function escapeCsvCell(val: unknown): string {
@@ -74,6 +81,7 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
     'variant_name',
     'model',
     'passed',
+    'status',
     'score',
     'consistency_rate',
     'ttft_ms',
@@ -81,7 +89,8 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
     'tokens_per_sec',
     'prompt_tokens',
     'completion_tokens',
-    'estimated_cost_usd',
+    'avg_request_cost_usd',
+    'evaluation_cost_usd',
     'cached',
     'failed_assertions',
     'output',
@@ -92,8 +101,7 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
     .map((r) => {
       const tc = suite.testCases.find((t) => t.id === r.testCaseId);
       const v = suite.variants.find((x) => x.id === r.variantId);
-      const failedAssertions = r.assertions
-        .filter((a) => !a.passed)
+      const failedAssertions = collectFailedAssertionsForCell(r)
         .map((a) => `${a.label}: ${a.message}`)
         .join(' | ');
       return [
@@ -105,6 +113,7 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
         v?.name ?? r.variantId,
         r.model,
         r.passed,
+        r.status ?? (r.passed ? 'passed' : 'failed'),
         r.score,
         r.consistencyRate,
         r.ttftMs,
@@ -112,10 +121,11 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
         r.tokensPerSec,
         r.promptTokens,
         r.completionTokens,
+        (r.avgRequestCostUsd ?? r.estimatedCostUsd).toFixed(6),
         r.estimatedCostUsd.toFixed(6),
         Boolean(r.cached),
-        failedAssertions,
-        r.error ? `ERROR: ${r.error}` : r.output,
+        redactSecrets(failedAssertions),
+        redactSecrets(r.error ? `ERROR: ${r.error}` : r.output),
       ]
         .map(escapeCsvCell)
         .join(',');
@@ -125,8 +135,37 @@ export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): 
 }
 
 /**
- * Generates a SARIF 2.1.0 report compatible with GitHub Code Scanning / Security tab
- * so prompt-injection leaks and broken output contracts surface directly in Pull Requests.
+ * Collects all distinct failing assertion outcomes across both primary `cell.assertions`
+ * AND all `cell.trials` so flaky/first-trial failures are NEVER lost in SARIF, JUnit, or CSV reports.
+ */
+function collectFailedAssertionsForCell(
+  cell: CellEvalResult
+): Array<AssertionOutcome & { trialIndex?: number }> {
+  const seen = new Map<string, AssertionOutcome & { trialIndex?: number }>();
+
+  if (cell.trials && cell.trials.length > 0) {
+    for (const tr of cell.trials) {
+      if (tr.passed) continue;
+      for (const a of tr.assertions ?? []) {
+        if (!a.passed && !seen.has(a.ruleId)) {
+          seen.set(a.ruleId, { ...a, trialIndex: tr.trialIndex });
+        }
+      }
+    }
+  }
+
+  for (const a of cell.assertions) {
+    if (!a.passed && !seen.has(a.ruleId)) {
+      seen.set(a.ruleId, { ...a, trialIndex: cell.representativeTrialIndex });
+    }
+  }
+
+  return Array.from(seen.values());
+}
+
+/**
+ * Generates a SARIF 2.1.0 report compatible with GitHub Code Scanning / Security tab.
+ * Preserves failures from ALL trials (even if a later repeat passed) plus runtime/judge errors.
  */
 export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[]): string {
   const rulesMap = new Map<string, { id: string; name: string; shortDescription: { text: string } }>();
@@ -145,13 +184,56 @@ export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[])
     .flatMap((r) => {
       const vName = suite.variants.find((v) => v.id === r.variantId)?.name ?? r.variantId;
       const tcName = suite.testCases.find((t) => t.id === r.testCaseId)?.name ?? r.testCaseId;
-      return r.assertions
-        .filter((a) => !a.passed)
-        .map((a) => ({
+      const failedList = collectFailedAssertionsForCell(r);
+
+      if (failedList.length === 0 && r.error) {
+        const errRuleId = 'promptbench-runtime-error';
+        if (!rulesMap.has(errRuleId)) {
+          rulesMap.set(errRuleId, {
+            id: errRuleId,
+            name: 'runtime-error',
+            shortDescription: { text: 'Provider or judge execution failure' },
+          });
+        }
+        return [
+          {
+            ruleId: errRuleId,
+            level: 'error',
+            message: {
+              text: redactSecrets(`[${vName} · ${r.model}] Case "${tcName}" runtime error: ${r.error}`),
+            },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: `${suite.id}.promptbench.yaml` },
+                  region: { startLine: 1 },
+                },
+              },
+            ],
+          },
+        ];
+      }
+
+      return failedList.map((a) => {
+        if (!rulesMap.has(a.ruleId)) {
+          rulesMap.set(a.ruleId, {
+            id: a.ruleId,
+            name: String(a.type),
+            shortDescription: { text: a.label || `${String(a.type)} assertion` },
+          });
+        }
+        const trialTag =
+          r.trialsCount > 1 && a.trialIndex ? ` (Trial #${a.trialIndex}/${r.trialsCount})` : '';
+        return {
           ruleId: a.ruleId,
-          level: a.type === 'not-contains' || a.type === 'llm-rubric' ? 'error' : 'warning',
+          level:
+            a.status === 'error' || a.type === 'not-contains' || a.type === 'llm-rubric'
+              ? 'error'
+              : 'warning',
           message: {
-            text: `[${vName} · ${r.model}] Case "${tcName}" failed ${a.label}: ${a.message}`,
+            text: redactSecrets(
+              `[${vName} · ${r.model}] Case "${tcName}"${trialTag} failed ${a.label}: ${a.message}`
+            ),
           },
           locations: [
             {
@@ -161,7 +243,8 @@ export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[])
               },
             },
           ],
-        }));
+        };
+      });
     });
 
   const doc = {
@@ -172,7 +255,7 @@ export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[])
         tool: {
           driver: {
             name: 'PromptBench',
-            version: '3.0.0',
+            version: '3.1.0',
             informationUri: 'https://github.com/promptbench/promptbench',
             rules: Array.from(rulesMap.values()),
           },
@@ -201,13 +284,12 @@ export function generateJUnitXmlReport(suite: EvalSuite, results: CellEvalResult
     .map((r) => {
       const variant = suite.variants.find((v) => v.id === r.variantId)?.name ?? r.variantId;
       const tc = suite.testCases.find((t) => t.id === r.testCaseId)?.name ?? r.testCaseId;
-      const failMsgs = r.assertions
-        .filter((a) => !a.passed)
+      const failMsgs = collectFailedAssertionsForCell(r)
         .map((a) => `${a.label}: ${a.message}`)
         .join('\n');
       const body = r.passed
         ? ''
-        : `\n      <failure message="${escapeXml(r.error || failMsgs || 'Assertion failed')}">${escapeXml(r.output.slice(0, 600))}</failure>\n    `;
+        : `\n      <failure message="${escapeXml(redactSecrets(r.error || failMsgs || 'Assertion failed'))}">${escapeXml(redactSecrets(r.output.slice(0, 600)))}</failure>\n    `;
       return `    <testcase classname="${escapeXml(`${variant} [${r.model}]`)}" name="${escapeXml(tc)}" time="${(r.latencyMs / 1000).toFixed(3)}">${body}</testcase>`;
     })
     .join('\n');
@@ -242,8 +324,8 @@ export function generateStandaloneHtmlReport(
         <td><span class="pill ${s.passRate >= 80 ? 'ok' : s.passRate >= 50 ? 'warn' : 'bad'}">${s.passRate}% (${s.passed}/${s.total})</span></td>
         <td>${s.avgScore}/100</td>
         <td>${s.avgConsistency}%</td>
-        <td>${s.avgTtftMs}ms / ${s.avgLatencyMs}ms</td>
-        <td>${s.avgTokensPerSec} tok/s</td>
+        <td>${s.p50LatencyMs ?? s.avgLatencyMs}ms / ${s.p95LatencyMs}ms</td>
+        <td>${s.costPerSuccessUsd !== null && s.costPerSuccessUsd !== undefined ? formatUsd(s.costPerSuccessUsd) : '—'}</td>
         <td>${formatUsd(s.costPer100kUsd)}</td>
       </tr>`
     )
@@ -260,7 +342,7 @@ export function generateStandaloneHtmlReport(
               <span class="pill ${r.passed ? 'ok' : 'bad'}">${r.passed ? 'PASS' : 'FAIL'} ${r.score}</span>
               <span class="meta">${r.latencyMs}ms · ${r.promptTokens + r.completionTokens} tok</span>
             </div>
-            <pre>${escapeHtml(r.error ? `ERROR: ${r.error}` : r.output.slice(0, 320))}</pre>
+            <pre>${escapeHtml(redactSecrets(r.error ? `ERROR: ${r.error}` : r.output.slice(0, 320)))}</pre>
           </td>`;
         })
         .join('');
@@ -293,10 +375,10 @@ export function generateStandaloneHtmlReport(
 </head>
 <body>
   <div class="wrap">
-    <h1>PromptBench v3 Evaluation Report — ${escapeHtml(suite.name)}</h1>
+    <h1>PromptBench v3.1 Evaluation Report — ${escapeHtml(suite.name)}</h1>
     <div class="sub">Generated locally: ${escapeHtml(new Date().toLocaleString())} · Columns: ${summaries.length}</div>
     <table>
-      <thead><tr><th>Variant / Model</th><th>Pass Rate</th><th>Avg Score</th><th>Consistency</th><th>TTFT / Latency</th><th>Throughput</th><th>100k Calls Est.</th></tr></thead>
+      <thead><tr><th>Variant / Model</th><th>Pass Rate</th><th>Avg Score</th><th>Consistency</th><th>P50 / P95 Lat</th><th>Cost / Success</th><th>100k Calls Est.</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table>
     <table>

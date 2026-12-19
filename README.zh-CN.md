@@ -2,15 +2,15 @@
 
 <img src="./docs/banner.jpg" alt="PromptBench — 本地优先 AI Prompt 评测、红队测试与回归门禁工坊" width="100%" />
 
-# PromptBench v3.0
+# PromptBench v3.1
 
-**本地优先的 AI Prompt 评测、多模型竞技、版本 Diff、红队攻防与回归门禁工坊（Web Studio + CLI）**
+**本地优先的 LLM 评测、Prompt 优化与质量回归平台（Web Studio + 统一核心 CLI）**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Release-v3.0.0-8b5cf6.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v3.1.0-8b5cf6.svg)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646cff.svg)](https://vite.dev/)
-[![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-10b981.svg)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.18%2B%20%7C%2024-10b981.svg)](https://nodejs.org/)
 [![零云端隐私](https://img.shields.io/badge/Privacy-100%25%20%E6%9C%AC%E5%9C%B0%E4%BC%98%E5%85%88-059669.svg)](#隐私与安全)
 
 *零云端绑定、纯本地运行，原生支持 **OpenAI**、**Google Gemini**、**Anthropic Claude**、**DeepSeek**、**OpenRouter**、**Groq** 与 **Ollama**。*
@@ -41,7 +41,7 @@
 <img src="./docs/screenshot-matrix.png" alt="PromptBench 评测矩阵" width="100%" />
 
 ### 2. 失败驱动的一键 Prompt 自动优化（含高速 1D-LCS 词级 Diff）
-自动分析失败断言（如未禁止 Markdown 代码块、缺失嵌套 Schema 字段、RAG 幻觉、Agent 越权调用或 SQL 注入），一键合成加固版 Prompt 并在弹窗中展示词级 Diff，点击即可采纳并重跑验证（直接拉升至 `100%`）。
+自动分析失败断言（如未禁止 Markdown 代码块、缺失嵌套 Schema 字段、RAG 幻觉、Agent 越权调用或 SQL 注入），一键合成加固版 Prompt 并在弹窗中展示词级 Diff，点击即可采纳并重跑验证（在内置模拟示例集实测中可从 `0%` 提升至 `100%`；真实商业模型上的实际提升幅度取决于具体任务难度与模型能力）。
 
 <img src="./docs/screenshot-optimize.png" alt="PromptBench 自动优化提案" width="100%" />
 
@@ -72,8 +72,14 @@ npm run eval:arena
 # 运行 YAML 格式的 RAG 幻觉防护评测集并设定 90% 通过率门禁
 npm run eval:yaml
 
-# 生成 GitHub PR Markdown + JUnit XML + CSV + GitHub SARIF 2.1.0 安全扫描报告
-node cli/promptbench.mjs examples/support-triage.promptbench.json \
+# 指定生产版本门禁（--gate-mode selected）+ P95 延迟与单次成本上限 + 生成全格式报告
+node cli/promptbench.mjs eval examples/support-triage.promptbench.json \
+  --mode strict \
+  --gate-mode selected \
+  --variant production \
+  --min-pass-rate 95 \
+  --max-p95-latency 3000 \
+  --max-cost 0.01 \
   --concurrency 4 \
   --markdown report.md \
   --junit junit.xml \
@@ -85,7 +91,7 @@ node cli/promptbench.mjs examples/support-triage.promptbench.json \
 
 ## 隐私与安全
 
-PromptBench 严格遵循**本地优先**原则：浏览器内填写的 API Key 仅存储在本地 `localStorage`，直连官方或自定义模型接口，零云端中转与埋点；`js-eval` 断言运行于严格屏蔽全局对象的安全沙箱中。详情参见 [SECURITY.md](./SECURITY.md)。
+PromptBench 严格遵循**本地优先**原则：浏览器内填写的 API Key **默认仅驻留当前标签页内存**（支持可选本地持久化与一键清空），直连模型接口，零云端中转；分享链接默认进入**只读安全预览模式**且默认禁用外部套件动态 `js-eval` 表达式（受限纯表达式求值，非操作系统/虚拟机级沙箱隔离）。详情参见 [SECURITY.md](./SECURITY.md)。
 
 ---
 

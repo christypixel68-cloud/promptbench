@@ -1,4 +1,4 @@
-import type { EvalSuite, TestCase } from '../types';
+import type { EvalSuite, TestCase } from '../types.ts';
 
 /**
  * Clean, zero-dependency YAML serializer tailored for Git-friendly PromptBench suites.

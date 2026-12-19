@@ -1,6 +1,6 @@
 {
   "name": "promptbench",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": false,
   "type": "module",
   "description": "Local-First AI Prompt Evaluation, Multi-Model Arena, Diff, Red-Team & Regression Workbench (Web Studio + CLI)",
@@ -36,7 +36,7 @@
     "eval:sarif": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --sarif ./promptbench.sarif.json --csv ./promptbench.csv"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.18.0"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",

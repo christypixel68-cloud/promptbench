@@ -66,6 +66,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
   onAutoOptimize,
 }) => {
   const [selectedCell, setSelectedCell] = useState<CellEvalResult | null>(null);
+  const [activeTrialIdx, setActiveTrialIdx] = useState<number>(1);
   const [compareColumnKey, setCompareColumnKey] = useState<string>('');
   const [showDiffInDrawer, setShowDiffInDrawer] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -154,6 +155,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
       if (nextCell) {
         e.preventDefault();
         setSelectedCell(nextCell);
+        setActiveTrialIdx(nextCell.representativeTrialIndex ?? 1);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -484,13 +486,18 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                           type="button"
                           onClick={() => {
                             setSelectedCell(cell);
+                            setActiveTrialIdx(cell.representativeTrialIndex ?? 1);
                             setShowDiffInDrawer(false);
                             setCompareColumnKey('');
                           }}
                           className={`w-full text-left rounded-lg border p-2.5 transition cursor-pointer group ${
-                            cell.passed
+                            cell.status === 'error' || Boolean(cell.error)
+                              ? 'border-purple-500/40 bg-purple-500/[0.06] hover:border-purple-500/70'
+                              : cell.trialsCount > 1 && cell.passedTrials > 0 && cell.passedTrials < cell.trialsCount
+                              ? 'border-amber-500/40 bg-amber-500/[0.06] hover:border-amber-500/70'
+                              : cell.passed
                               ? 'border-emerald-500/30 bg-emerald-500/[0.05] hover:border-emerald-500/60'
-                              : 'border-rose-500/30 bg-rose-500/[0.05] hover:border-rose-500/60'
+                              : 'border-rose-500/30 bg-rose-500/[0.05] hover:border-rose-500/70'
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
@@ -518,6 +525,21 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                               {reg && reg.status === 'regressed' && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500 text-white">
                                   {t(locale, 'regressedBadge')}
+                                </span>
+                              )}
+                              {hasBaselinePinned && reg && reg.status === 'new' && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+                                  {t(locale, 'newExpBadge')}
+                                </span>
+                              )}
+                              {(cell.status === 'error' || Boolean(cell.error)) && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-400 border border-purple-500/35">
+                                  {t(locale, 'errorBadge')}
+                                </span>
+                              )}
+                              {cell.trialsCount > 1 && cell.passedTrials > 0 && cell.passedTrials < cell.trialsCount && (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-500 border border-amber-500/35">
+                                  {t(locale, 'flakyBadge')}
                                 </span>
                               )}
                               {cell.cached && (
@@ -652,7 +674,7 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
               </button>
             </div>
 
-            {/* Multi-run Consistency Trials (if repeat > 1) */}
+            {/* Multi-run Consistency Trials Switcher (if repeat > 1) */}
             {selectedCell.trials && selectedCell.trials.length > 1 && (
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center justify-between">
@@ -662,130 +684,177 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   </span>
                 </h4>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                  {selectedCell.trials.map((tr) => (
-                    <div
-                      key={tr.trialIndex}
-                      className={`rounded-lg border p-2 text-center text-xs font-mono ${
-                        tr.passed
-                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
-                          : 'border-rose-500/30 bg-rose-500/10 text-rose-500'
-                      }`}
-                    >
-                      <div className="text-[10px] pb-muted">
-                        {locale === 'zh' ? `第 ${tr.trialIndex} 次` : `Run #${tr.trialIndex}`}
-                      </div>
-                      <div className="font-bold">{tr.score}</div>
-                      <div className="text-[10px]">{tr.latencyMs}ms</div>
-                    </div>
-                  ))}
+                  {selectedCell.trials.map((tr) => {
+                    const isSelectedTrial = tr.trialIndex === activeTrialIdx;
+                    return (
+                      <button
+                        key={tr.trialIndex}
+                        type="button"
+                        onClick={() => setActiveTrialIdx(tr.trialIndex)}
+                        className={`rounded-lg border p-2 text-center text-xs font-mono transition cursor-pointer ${
+                          tr.passed
+                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-500'
+                            : 'border-rose-500/40 bg-rose-500/10 text-rose-500'
+                        } ${isSelectedTrial ? 'ring-2 ring-indigo-500' : 'opacity-80 hover:opacity-100'}`}
+                      >
+                        <div className="text-[10px] pb-muted">
+                          {locale === 'zh' ? `第 ${tr.trialIndex} 次` : `Run #${tr.trialIndex}`}{' '}
+                          {tr.passed ? '✓' : '✗'}
+                        </div>
+                        <div className="font-bold">{tr.score}</div>
+                        <div className="text-[10px]">{tr.latencyMs}ms</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* Assertion Breakdown */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
-                  {t(locale, 'assertionBreakdown')}
-                </h4>
-                {!selectedCell.passed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const vid = selectedCell.variantId;
-                      setSelectedCell(null);
-                      onAutoOptimize(vid);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:underline cursor-pointer"
-                  >
-                    <Wand2 className="w-3 h-3" />
-                    {t(locale, 'optimizeThisVariant')}
-                  </button>
-                )}
-              </div>
-              <div className="space-y-1.5">
-                {selectedCell.assertions.map((a) => (
-                  <div
-                    key={a.ruleId}
-                    className={`flex items-start justify-between gap-3 rounded-lg border p-2.5 text-xs ${
-                      a.passed
-                        ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
-                        : 'border-rose-500/30 bg-rose-500/[0.08]'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2">
-                      {a.passed ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                      ) : (
-                        <XCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            {/* Assertion Breakdown (shows active trial's assertions when switching trials) */}
+            {(() => {
+              const activeTrial = selectedCell.trials?.find((tr) => tr.trialIndex === activeTrialIdx);
+              const displayedAssertions = activeTrial?.assertions ?? selectedCell.assertions;
+              const displayedOutput = activeTrial ? activeTrial.output : selectedCell.output;
+              const srcLabelMap: Record<string, string> = {
+                rule: t(locale, 'judgeSrcRule'),
+                'llm-judge': t(locale, 'judgeSrcLlm'),
+                'local-heuristic': t(locale, 'judgeSrcHeuristic'),
+                'judge-error': t(locale, 'judgeSrcError'),
+                skipped: t(locale, 'judgeSrcSkipped'),
+              };
+              return (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                        {t(locale, 'assertionBreakdown')}
+                        {selectedCell.trials && selectedCell.trials.length > 1
+                          ? ` (${locale === 'zh' ? `第 ${activeTrialIdx} 次采样` : `Trial #${activeTrialIdx}`})`
+                          : ''}
+                      </h4>
+                      {!selectedCell.passed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const vid = selectedCell.variantId;
+                            setSelectedCell(null);
+                            onAutoOptimize(vid);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          <Wand2 className="w-3 h-3" />
+                          {t(locale, 'optimizeThisVariant')}
+                        </button>
                       )}
-                      <div>
-                        <div className="font-medium pb-text flex items-center gap-1.5">
-                          <span>{a.label}</span>
-                          <span className="px-1 py-0.2 rounded text-[9px] font-mono pb-surface pb-muted border pb-border">
-                            {a.type}
+                    </div>
+                    <div className="space-y-1.5">
+                      {displayedAssertions.map((a) => (
+                        <div
+                          key={a.ruleId}
+                          className={`flex items-start justify-between gap-3 rounded-lg border p-2.5 text-xs ${
+                            a.status === 'error'
+                              ? 'border-purple-500/35 bg-purple-500/[0.08]'
+                              : a.status === 'skipped'
+                              ? 'pb-border pb-surface opacity-80'
+                              : a.passed
+                              ? 'border-emerald-500/25 bg-emerald-500/[0.06]'
+                              : 'border-rose-500/30 bg-rose-500/[0.08]'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2">
+                            {a.passed ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                            ) : (
+                              <XCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                            )}
+                            <div>
+                              <div className="font-medium pb-text flex flex-wrap items-center gap-1.5">
+                                <span>{a.label}</span>
+                                <span className="px-1 py-0.2 rounded text-[9px] font-mono pb-surface pb-muted border pb-border">
+                                  {a.type}
+                                </span>
+                                {a.source && (
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[9px] font-medium border ${
+                                      a.source === 'judge-error'
+                                        ? 'bg-purple-500/20 text-purple-400 border-purple-500/35'
+                                        : a.source === 'llm-judge'
+                                        ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                                        : a.source === 'local-heuristic'
+                                        ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                                        : 'pb-surface pb-muted pb-border'
+                                    }`}
+                                  >
+                                    {srcLabelMap[a.source] ?? a.source}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="pb-muted mt-0.5">{a.message}</div>
+                            </div>
+                          </div>
+                          <span className="font-mono text-[11px] pb-text-soft">
+                            {a.status === 'skipped' ? '—' : `${a.score}%`}
                           </span>
                         </div>
-                        <div className="pb-muted mt-0.5">{a.message}</div>
-                      </div>
+                      ))}
                     </div>
-                    <span className="font-mono text-[11px] pb-text-soft">{a.score}%</span>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* Model Output & Arbitrary Peer Output Diff */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
-                  {t(locale, 'modelOutput')}
-                </h4>
-                {drawerRowPeers.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    {showDiffInDrawer && (
-                      <select
-                        value={compareCellForDrawer?.columnKey ?? ''}
-                        onChange={(e) => setCompareColumnKey(e.target.value)}
-                        className="px-2 py-1 rounded-md pb-code border pb-border text-[11px] pb-text"
-                      >
-                        {drawerRowPeers.map((peer) => {
-                          const vName = suite.variants.find((v) => v.id === peer.variantId)?.name ?? peer.variantId;
-                          return (
-                            <option key={peer.id} value={peer.columnKey}>
-                              {vName} ({peer.model})
-                            </option>
-                          );
-                        })}
-                      </select>
+                  {/* Model Output & Arbitrary Peer Output Diff */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
+                        {t(locale, 'modelOutput')}
+                      </h4>
+                      {drawerRowPeers.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          {showDiffInDrawer && (
+                            <select
+                              value={compareCellForDrawer?.columnKey ?? ''}
+                              onChange={(e) => setCompareColumnKey(e.target.value)}
+                              className="px-2 py-1 rounded-md pb-code border pb-border text-[11px] pb-text"
+                            >
+                              {drawerRowPeers.map((peer) => {
+                                const vName =
+                                  suite.variants.find((v) => v.id === peer.variantId)?.name ?? peer.variantId;
+                                return (
+                                  <option key={peer.id} value={peer.columnKey}>
+                                    {vName} ({peer.model})
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setShowDiffInDrawer((d) => !d)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border pb-border pb-surface text-xs text-indigo-400 hover:border-indigo-500/50 cursor-pointer"
+                          >
+                            <GitCompare className="w-3.5 h-3.5" />
+                            {showDiffInDrawer ? t(locale, 'showRawOutput') : t(locale, 'diffVsSelected')}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {showDiffInDrawer && compareCellForDrawer ? (
+                      <DiffView
+                        locale={locale}
+                        leftTitle={`${suite.variants.find((v) => v.id === compareCellForDrawer.variantId)?.name ?? ''} (${compareCellForDrawer.model})`}
+                        rightTitle={`${suite.variants.find((v) => v.id === selectedCell.variantId)?.name ?? ''} (${selectedCell.model})`}
+                        leftText={compareCellForDrawer.output}
+                        rightText={displayedOutput}
+                        mode="word"
+                      />
+                    ) : (
+                      <pre className="rounded-xl border pb-border pb-code p-3.5 font-mono-code text-xs leading-relaxed pb-text-soft whitespace-pre-wrap break-words">
+                        {selectedCell.error ? `ERROR: ${selectedCell.error}` : displayedOutput}
+                      </pre>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowDiffInDrawer((d) => !d)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border pb-border pb-surface text-xs text-indigo-400 hover:border-indigo-500/50 cursor-pointer"
-                    >
-                      <GitCompare className="w-3.5 h-3.5" />
-                      {showDiffInDrawer ? t(locale, 'showRawOutput') : t(locale, 'diffVsSelected')}
-                    </button>
                   </div>
-                )}
-              </div>
-
-              {showDiffInDrawer && compareCellForDrawer ? (
-                <DiffView
-                  locale={locale}
-                  leftTitle={`${suite.variants.find((v) => v.id === compareCellForDrawer.variantId)?.name ?? ''} (${compareCellForDrawer.model})`}
-                  rightTitle={`${suite.variants.find((v) => v.id === selectedCell.variantId)?.name ?? ''} (${selectedCell.model})`}
-                  leftText={compareCellForDrawer.output}
-                  rightText={selectedCell.output}
-                  mode="word"
-                />
-              ) : (
-                <pre className="rounded-xl border pb-border pb-code p-3.5 font-mono-code text-xs leading-relaxed pb-text-soft whitespace-pre-wrap break-words">
-                  {selectedCell.error ? `ERROR: ${selectedCell.error}` : selectedCell.output}
-                </pre>
-              )}
-            </div>
+                </>
+              );
+            })()}
 
             {/* Rendered Prompt */}
             <div className="space-y-2">

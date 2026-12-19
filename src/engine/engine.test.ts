@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   cosineSimilarity,
   evaluateAllAssertions,
+  evaluateAssertionAsync,
+  evaluateAssertionSync,
   evaluateJsonPathRule,
   evaluateJsExpression,
   evaluateRubricHeuristic,
@@ -24,8 +26,9 @@ import {
   invokeProvider,
   testProviderConnection,
 } from './providers';
-import { computeRegressionMap, runEvalSuite } from './runner';
-import { decodeSuiteFromHash, encodeSuiteToHash } from './share';
+import { computeRegressionMap, evaluateQualityGate, runEvalSuite } from './runner';
+import { redactSecrets, stripProviderSecrets } from './security';
+import { decodeSuiteFromHash, encodeSuiteToHash, inspectSuiteFromHash } from './share';
 import { extractTemplateVariables, lintPromptVariant, renderTemplate } from './template';
 import { estimateCostUsd, estimateTokens, formatUsd } from './tokens';
 import { DEFAULT_PROVIDERS, PRESET_SUITES } from '../data/presets';
@@ -531,5 +534,337 @@ describe('Provider Cache, Connection Ping, Agent Suite, Runner & Exporters', () 
     expect(sarif.version).toBe('2.1.0');
     expect(sarif.runs[0].tool.driver.name).toBe('PromptBench');
     expect(sarif.runs[0].results.length).toBeGreaterThan(0);
+  });
+});
+
+describe('v3.1 Reliability, Cost Invariance, Judge Credibility & Gate Policies', () => {
+  it('fails explicitly on unknown assertion types and excludes skipped similarity from score inflation', () => {
+    const unknownRes = evaluateAssertionSync(
+      { id: 'u1', type: 'non-existent-assertion' as never },
+      '{"ok":true}',
+      { latencyMs: 50, estimatedCostUsd: 0.001 }
+    );
+    expect(unknownRes.passed).toBe(false);
+    expect(unknownRes.status).toBe('error');
+    expect(unknownRes.score).toBe(0);
+
+    // JS scorer returning 0.2 -> 20/100 and passed: false; cost-under: 0 fails when cost > 0
+    const lowJs = evaluateAssertionSync(
+      { id: 'js1', type: 'js-eval', value: '0.2' },
+      '{"ok":true}',
+      { latencyMs: 50, estimatedCostUsd: 0.001 }
+    );
+    expect(lowJs.score).toBe(20);
+    expect(lowJs.passed).toBe(false);
+
+    const zeroCostCap = evaluateAssertionSync(
+      { id: 'c1', type: 'cost-under', value: 0 },
+      '{"ok":true}',
+      { latencyMs: 50, estimatedCostUsd: 0.0002 }
+    );
+    expect(zeroCostCap.passed).toBe(false);
+
+    // Skipped similarity (missing referenceOutput) must NOT inflate a failing rule's score in standard mode,
+    // and must error in strict mode
+    const combined = evaluateAllAssertions(
+      [
+        { id: 's1', type: 'similarity', value: 0.8, weight: 10 },
+        { id: 'c2', type: 'contains', value: 'missing_keyword', weight: 1 },
+      ],
+      'actual output',
+      { latencyMs: 50, estimatedCostUsd: 0.0001, runMode: 'standard' }
+    );
+    expect(combined.passed).toBe(false);
+    expect(combined.score).toBe(0);
+
+    const strictMissingRef = evaluateAssertionSync(
+      { id: 's2', type: 'similarity', value: 0.8 },
+      'actual output',
+      { latencyMs: 50, estimatedCostUsd: 0.0001, runMode: 'strict' }
+    );
+    expect(strictMissingRef.passed).toBe(false);
+    expect(strictMissingRef.status).toBe('error');
+  });
+
+  it('keeps unit avgRequestCostUsd and costPer100kUsd strictly invariant across 1x, 3x, and 5x repeats', async () => {
+    clearProviderCache();
+    const deterministicSuite = {
+      ...PRESET_SUITES[0],
+      variants: [{ ...PRESET_SUITES[0].variants[2], temperature: 0 }],
+      testCases: [PRESET_SUITES[0].testCases[0]],
+    };
+    const provider = { ...DEFAULT_PROVIDERS[0], temperature: 0, useCache: false };
+
+    const run1 = await runEvalSuite({ suite: deterministicSuite, providers: [provider], repeatCount: 1 });
+    const run3 = await runEvalSuite({ suite: deterministicSuite, providers: [provider], repeatCount: 3 });
+    const run5 = await runEvalSuite({ suite: deterministicSuite, providers: [provider], repeatCount: 5 });
+
+    const s1 = run1.summaries[0];
+    const s3 = run3.summaries[0];
+    const s5 = run5.summaries[0];
+
+    // Evaluation total spend scales 1x : 3x : 5x
+    expect(s3.totalCostUsd).toBeCloseTo(s1.totalCostUsd * 3, 9);
+    expect(s5.totalCostUsd).toBeCloseTo(s1.totalCostUsd * 5, 9);
+
+    // Single-request unit cost & projected 100k cost remain 100% invariant!
+    expect(s3.avgRequestCostUsd).toBeCloseTo(s1.avgRequestCostUsd!, 9);
+    expect(s5.avgRequestCostUsd).toBeCloseTo(s1.avgRequestCostUsd!, 9);
+    expect(s3.costPer100kUsd).toBeCloseTo(s1.costPer100kUsd, 6);
+    expect(s5.costPer100kUsd).toBeCloseTo(s1.costPer100kUsd, 6);
+    expect(s1.costPerSuccessUsd).toBeCloseTo(s1.avgRequestCostUsd!, 9);
+  });
+
+  it('preserves Trial #1 failure details & SARIF findings even when Trials #2 and #3 succeed', async () => {
+    const origFetch = globalThis.fetch;
+    let callIdx = 0;
+    globalThis.fetch = (async () => {
+      callIdx++;
+      const content = callIdx === 1 ? 'Broken non-JSON prose on first try' : '{"status":"ok"}';
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content } }],
+          usage: { prompt_tokens: 20, completion_tokens: 10 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const flakySuite = {
+        id: 'flaky-suite',
+        name: 'Flaky Suite',
+        category: 'Test',
+        description: 'Trial 1 fails, Trials 2 & 3 pass',
+        variants: [
+          {
+            id: 'v1',
+            name: 'v1',
+            tag: 'dev',
+            description: '',
+            systemPrompt: 'Return JSON.',
+            userTemplate: '{{input}}',
+            temperature: 0.5,
+            createdAt: '',
+          },
+        ],
+        defaultAssertions: [{ id: 'j-valid', type: 'json-valid' as const, label: 'Valid JSON' }],
+        testCases: [{ id: 'tc1', name: 'Case 1', tags: ['critical'], variables: { input: 'hi' }, assertions: [] }],
+      };
+      const mockOpenAI = {
+        id: 'mock-oai',
+        name: 'Mock OpenAI',
+        kind: 'openai' as const,
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-test1234567890abcdef',
+        temperature: 0.5,
+        maxTokens: 128,
+        useCache: false,
+        enabled: true,
+      };
+
+      const run = await runEvalSuite({
+        suite: flakySuite,
+        providers: [mockOpenAI],
+        repeatCount: 3,
+        concurrency: 1,
+      });
+
+      const cell = run.results[0];
+      expect(cell.passed).toBe(false);
+      expect(cell.passedTrials).toBe(2);
+      expect(cell.trialsCount).toBe(3);
+      expect(cell.representativeTrialIndex).toBe(1);
+      expect(cell.output).toBe('Broken non-JSON prose on first try');
+      expect(cell.assertions.filter((a) => !a.passed).length).toBe(1);
+      expect(cell.tokenCountSource).toBe('official');
+
+      const sarif = JSON.parse(generateSarifReport(flakySuite, run.results)) as {
+        runs: Array<{ results: Array<{ message: { text: string } }> }>;
+      };
+      expect(sarif.runs[0].results.length).toBe(1);
+      expect(sarif.runs[0].results[0].message.text).toContain('Trial #1/3');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('bypasses cache during multi-run stability sampling (repeat=3, temp=0) and connection pings', async () => {
+    clearProviderCache();
+    const origFetch = globalThis.fetch;
+    let networkCalls = 0;
+    globalThis.fetch = (async () => {
+      networkCalls++;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: { prompt_tokens: 15, completion_tokens: 8 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const suite = {
+        id: 'cache-isolation',
+        name: 'Cache Isolation',
+        category: 'Test',
+        description: '',
+        variants: [
+          {
+            id: 'v1',
+            name: 'v1',
+            tag: 'dev',
+            description: '',
+            systemPrompt: 'Return JSON',
+            userTemplate: '{{input}}',
+            temperature: 0,
+            createdAt: '',
+          },
+        ],
+        defaultAssertions: [{ id: 'a1', type: 'json-valid' as const }],
+        testCases: [{ id: 'tc1', name: 'Case 1', tags: [], variables: { input: 'ping' }, assertions: [] }],
+      };
+      const cachedOpenAI = {
+        id: 'oai-cached',
+        name: 'Cached OpenAI',
+        kind: 'openai' as const,
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-test1234567890abcdef',
+        temperature: 0,
+        maxTokens: 128,
+        useCache: true,
+        enabled: true,
+      };
+
+      // Repeat = 3 in standard mode must execute 3 real independent network requests even at temp=0!
+      const run = await runEvalSuite({
+        suite,
+        providers: [cachedOpenAI],
+        repeatCount: 3,
+        runMode: 'standard',
+      });
+      expect(networkCalls).toBe(3);
+      expect(run.summaries[0].liveCalls).toBe(3);
+      expect(run.summaries[0].cacheHits).toBe(0);
+
+      // Connection ping must also bypass cache
+      await testProviderConnection(cachedOpenAI);
+      expect(networkCalls).toBe(4);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearProviderCache();
+    }
+  });
+
+  it('never silently passes on LLM-as-a-Judge timeout and rejects trivial "hello" stub on professional rubric', async () => {
+    const judgeTimeoutOutcome = await evaluateAssertionAsync(
+      { id: 'r-prof', type: 'llm-rubric', value: '使用专业语气回答' },
+      'hello',
+      {
+        latencyMs: 120,
+        estimatedCostUsd: 0.0001,
+        judgeProvider: {
+          id: 'j1',
+          name: 'OpenAI Judge',
+          kind: 'openai',
+          model: 'gpt-4o-mini',
+          temperature: 0,
+          maxTokens: 256,
+          enabled: true,
+        },
+        invokeJudge: async () => {
+          throw new Error('Request timed out after 12000ms');
+        },
+      }
+    );
+    expect(judgeTimeoutOutcome.passed).toBe(false);
+    expect(judgeTimeoutOutcome.status).toBe('error');
+    expect(judgeTimeoutOutcome.source).toBe('judge-error');
+    expect(judgeTimeoutOutcome.score).toBe(0);
+
+    const heuristicStub = evaluateRubricHeuristic('使用专业语气回答', 'hello');
+    expect(heuristicStub.passed).toBe(false);
+    expect(heuristicStub.score).toBeLessThan(50);
+  });
+
+  it('prevents false cross-model regressions and enforces all 5 CI quality gate modes', async () => {
+    const baselineModelA = [
+      {
+        id: 'v1__provA__model-A__tc1',
+        suiteId: 's1',
+        variantId: 'v1',
+        providerId: 'provA',
+        model: 'model-A',
+        testCaseId: 'tc1',
+        passed: true,
+        score: 100,
+        latencyMs: 200,
+      },
+    ] as Parameters<typeof computeRegressionMap>[0];
+
+    const currentModelB = [
+      {
+        id: 'v1__provB__model-B__tc1',
+        suiteId: 's1',
+        variantId: 'v1',
+        providerId: 'provB',
+        model: 'model-B',
+        testCaseId: 'tc1',
+        passed: false,
+        score: 20,
+        latencyMs: 310,
+      },
+    ] as Parameters<typeof computeRegressionMap>[0];
+
+    // Different model must be marked 'new', NOT 'regressed'!
+    const regMap = computeRegressionMap(currentModelB, baselineModelA);
+    expect(regMap['v1__provB__model-B__tc1'].status).toBe('new');
+
+    // Evaluate multi-policy gates on Support Ticket JSON Triage (v1=0%, v2=0%, v3=100%)
+    const triageSuite = PRESET_SUITES[0];
+    const run = await runEvalSuite({ suite: triageSuite, providers: [DEFAULT_PROVIDERS[0]] });
+
+    expect(evaluateQualityGate(triageSuite, run.summaries, run.results, { gateMode: 'best', minPassRate: 95 }).passed).toBe(true);
+    expect(evaluateQualityGate(triageSuite, run.summaries, run.results, { gateMode: 'all', minPassRate: 95 }).passed).toBe(false);
+    expect(
+      evaluateQualityGate(triageSuite, run.summaries, run.results, {
+        gateMode: 'selected',
+        targetVariant: 'v1-baseline',
+        minPassRate: 90,
+      }).passed
+    ).toBe(false);
+    expect(
+      evaluateQualityGate(triageSuite, run.summaries, run.results, {
+        gateMode: 'selected',
+        targetVariant: 'production',
+        minPassRate: 95,
+      }).passed
+    ).toBe(true);
+  });
+
+  it('disables dynamic js-eval by default on shared links and redacts secret API tokens', async () => {
+    const hash = await encodeSuiteToHash({
+      ...PRESET_SUITES[0],
+      description: 'Leaked key sk-1234567890abcdefghijklmnop inside description',
+    });
+    const inspected = await inspectSuiteFromHash(hash);
+    expect(inspected).not.toBeNull();
+    expect(inspected!.hasDynamicJsEval).toBe(true);
+    expect(inspected!.suite.untrusted).toBe(true);
+    expect(inspected!.suite.allowDynamicJsEval).toBe(false);
+    expect(inspected!.suite.description).toContain('[REDACTED]');
+
+    // Running js-eval while allowDynamicJsEval === false blocks execution
+    const blocked = evaluateJsExpression('1 + 1 === 2', '{}', {
+      latencyMs: 10,
+      estimatedCostUsd: 0,
+      allowDynamicJsEval: false,
+    });
+    expect(blocked.passed).toBe(false);
+    expect(blocked.status).toBe('error');
+
+    expect(redactSecrets('Bearer sk-proj-abcdef1234567890xyz')).toContain('[REDACTED]');
+    expect(stripProviderSecrets([{ ...DEFAULT_PROVIDERS[2], apiKey: 'sk-secret' }])[0].apiKey).toBe('');
   });
 });

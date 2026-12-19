@@ -1,4 +1,4 @@
-import type { LintIssue, PromptVariant, TestCase } from '../types';
+import type { LintIssue, PromptVariant, TestCase } from '../types.ts';
 
 const VAR_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 

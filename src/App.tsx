@@ -27,7 +27,8 @@ import { generateAdversarialTestCases } from './engine/fuzzer';
 import { generatePromptOptimization, synthesizeHeuristicOptimization } from './engine/optimizer';
 import { invokeProvider } from './engine/providers';
 import { computeRegressionMap, runEvalSuite, summarizeColumns } from './engine/runner';
-import { decodeSuiteFromHash, encodeSuiteToHash } from './engine/share';
+import { encodeSuiteToHash, inspectSuiteFromHash } from './engine/share';
+import { stripProviderSecrets } from './engine/security';
 import { getSuiteDisplay, t } from './i18n';
 import type {
   CellEvalResult,
@@ -37,6 +38,8 @@ import type {
   OptimizationSuggestion,
   PromptVariant,
   ProviderConfig,
+  RunMode,
+  ShareInspectReport,
   ThemeMode,
   ToastMessage,
 } from './types';
@@ -48,12 +51,14 @@ import { OnboardingTour } from './components/OnboardingTour';
 import { OptimizeModal } from './components/OptimizeModal';
 import { PromptEditorView } from './components/PromptEditorView';
 import { ProvidersModal } from './components/ProvidersModal';
+import { SharePreviewModal } from './components/SharePreviewModal';
 import { ToastStack } from './components/ToastStack';
 
 type TabKey = 'matrix' | 'prompts' | 'dataset' | 'analytics';
 
 const STORAGE_SUITES = 'promptbench_suites_v2';
 const STORAGE_PROVIDERS = 'promptbench_providers_v2';
+const STORAGE_PERSIST_KEYS = 'promptbench_persist_keys_v3';
 const STORAGE_HISTORY = 'promptbench_history_v2';
 const STORAGE_THEME = 'promptbench_theme_v2';
 const STORAGE_LOCALE = 'promptbench_locale_v2';
@@ -84,11 +89,17 @@ function loadSuitesWithPresetMigration(): EvalSuite[] {
 export function App() {
   const [suites, setSuites] = useState<EvalSuite[]>(() => loadSuitesWithPresetMigration());
   const [activeSuiteId, setActiveSuiteId] = useState<string>(() => suites[0]?.id ?? PRESET_SUITES[0].id);
-  const [providers, setProviders] = useState<ProviderConfig[]>(() =>
-    loadStored(STORAGE_PROVIDERS, DEFAULT_PROVIDERS)
+  const [persistApiKeys, setPersistApiKeys] = useState<boolean>(() =>
+    loadStored<boolean>(STORAGE_PERSIST_KEYS, false)
   );
+  const [providers, setProviders] = useState<ProviderConfig[]>(() => {
+    const loaded = loadStored(STORAGE_PROVIDERS, DEFAULT_PROVIDERS);
+    return loadStored<boolean>(STORAGE_PERSIST_KEYS, false) ? loaded : stripProviderSecrets(loaded);
+  });
   const [activeProviderIds, setActiveProviderIds] = useState<string[]>([DEFAULT_PROVIDERS[0].id]);
   const [repeatCount, setRepeatCount] = useState<number>(1);
+  const [runMode, setRunMode] = useState<RunMode>('standard');
+  const [sharePreview, setSharePreview] = useState<ShareInspectReport | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>('matrix');
   const [theme, setTheme] = useState<ThemeMode>(() => loadStored<ThemeMode>(STORAGE_THEME, 'dark'));
   const [locale, setLocale] = useState<Locale>(() =>
@@ -185,11 +196,13 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_PROVIDERS, JSON.stringify(providers));
+      localStorage.setItem(STORAGE_PERSIST_KEYS, JSON.stringify(persistApiKeys));
+      const toStore = persistApiKeys ? providers : stripProviderSecrets(providers);
+      localStorage.setItem(STORAGE_PROVIDERS, JSON.stringify(toStore));
     } catch {
       // ignore
     }
-  }, [providers]);
+  }, [providers, persistApiKeys]);
 
   useEffect(() => {
     try {
@@ -261,6 +274,7 @@ export function App() {
           suite: suiteToRun,
           providers: providersToUse,
           repeatCount,
+          runMode,
           concurrency: 4,
           signal: controller.signal,
           onCellUpdate: (c) => upsertCell(c, false),
@@ -289,7 +303,7 @@ export function App() {
     pushToast('info', t(locale, 'toastStopped'));
   };
 
-  // Auto-load shared suite from `#pb=...` URL hash if present, then auto-run default suite
+  // Inspect `#pb=...` URL hash in READ-ONLY security preview mode (never auto-execute external links!)
   useEffect(() => {
     if (initialAutoRanRef.current) return;
     initialAutoRanRef.current = true;
@@ -297,21 +311,14 @@ export function App() {
     const boot = async () => {
       if (window.location.hash.startsWith('#pb=')) {
         try {
-          const shared = await decodeSuiteFromHash(window.location.hash);
-          if (shared) {
-            const uniqueId = suites.some((s) => s.id === shared.id)
-              ? `${shared.id}-shared-${Date.now().toString(36)}`
-              : shared.id;
-            const readySuite: EvalSuite = { ...shared, id: uniqueId };
-            setSuites((prev) => [readySuite, ...prev]);
-            setActiveSuiteId(uniqueId);
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-            pushToast('success', `${t(locale, 'toastLoadedSharedSuite')} (${readySuite.name})`);
-            await runSuiteNow(readySuite);
+          const inspected = await inspectSuiteFromHash(window.location.hash);
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          if (inspected) {
+            setSharePreview(inspected);
             return;
           }
         } catch {
-          // ignore malformed share hash
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
         }
       }
 
@@ -326,7 +333,7 @@ export function App() {
     };
 
     void boot();
-  }, [runSuiteNow, suites, locale, pushToast]);
+  }, [runSuiteNow]);
 
   const handleCloseTour = useCallback(() => {
     setShowTour(false);
@@ -507,6 +514,8 @@ export function App() {
         const imported: EvalSuite = {
           ...parsed,
           id: suites.some((s) => s.id === parsed.id) ? `${parsed.id}-${Date.now()}` : parsed.id,
+          untrusted: true,
+          allowDynamicJsEval: false,
         };
         setSuites((prev) => [...prev, imported]);
         setActiveSuiteId(imported.id);
@@ -692,6 +701,14 @@ export function App() {
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono pb-surface border pb-border pb-text-soft">
                   {activeSuite.variants.length}v × {activeProviders.length}m × {activeSuite.testCases.length}c
                 </span>
+                {activeProviders.some((p) => p.kind === 'simulator') && (
+                  <span
+                    title={t(locale, 'simModeTooltip')}
+                    className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-500 border border-amber-500/30"
+                  >
+                    {t(locale, 'simModeBanner')}
+                  </span>
+                )}
               </div>
               <p className="text-xs pb-muted mt-0.5 truncate max-w-2xl">
                 {getSuiteDisplay(activeSuite, locale).description}
@@ -753,8 +770,21 @@ export function App() {
                 {locale === 'en' ? '中文' : 'EN'}
               </button>
 
-              {/* Repeat & Multi-Model controls */}
+              {/* Run Mode, Repeat & Multi-Model controls */}
               <div data-tour="models" className="inline-flex items-center gap-1.5">
+                <div className="inline-flex items-center px-2 py-1 rounded-lg border pb-border pb-surface text-xs pb-text-soft">
+                  <select
+                    value={runMode}
+                    onChange={(e) => setRunMode(e.target.value as RunMode)}
+                    title={t(locale, 'runModeTooltip')}
+                    className="bg-transparent text-[11px] font-medium pb-text focus:outline-none cursor-pointer"
+                  >
+                    <option value="debug">{t(locale, 'runModeDebug')}</option>
+                    <option value="standard">{t(locale, 'runModeStandard')}</option>
+                    <option value="strict">{t(locale, 'runModeStrict')}</option>
+                  </select>
+                </div>
+
                 <div className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border pb-border pb-surface text-xs pb-text-soft">
                   <Repeat className="w-3 h-3 pb-muted" />
                   <select
@@ -887,6 +917,9 @@ export function App() {
               history={history}
               pinnedBaselineId={currentBaseline?.runId ?? null}
               onRestoreRun={(run) => {
+                if (run.suiteSnapshot && !suites.some((s) => s.id === run.suiteId)) {
+                  setSuites((prev) => [run.suiteSnapshot!, ...prev]);
+                }
                 setActiveSuiteId(run.suiteId);
                 setResultsBySuite((prev) => ({ ...prev, [run.suiteId]: run.results }));
                 setActiveTab('matrix');
@@ -910,9 +943,52 @@ export function App() {
           locale={locale}
           providers={providers}
           activeIds={activeProviderIds}
+          persistApiKeys={persistApiKeys}
+          onTogglePersistKeys={setPersistApiKeys}
+          onPurgeAllKeys={() => {
+            setProviders((prev) => stripProviderSecrets(prev));
+            try {
+              localStorage.setItem(STORAGE_PROVIDERS, JSON.stringify(stripProviderSecrets(providers)));
+            } catch {
+              // ignore
+            }
+            pushToast('info', t(locale, 'toastPurgedKeys'));
+          }}
           onToggleActive={toggleActiveProvider}
           onUpdate={setProviders}
           onClose={() => setShowProvidersModal(false)}
+        />
+      )}
+
+      {sharePreview && (
+        <SharePreviewModal
+          locale={locale}
+          report={sharePreview}
+          onDiscard={() => {
+            setSharePreview(null);
+            void runSuiteNow();
+          }}
+          onImportOnly={(ready) => {
+            const uniqueId = suites.some((s) => s.id === ready.id)
+              ? `${ready.id}-shared-${Date.now().toString(36)}`
+              : ready.id;
+            const imported = { ...ready, id: uniqueId };
+            setSuites((prev) => [imported, ...prev]);
+            setActiveSuiteId(uniqueId);
+            setSharePreview(null);
+            pushToast('success', `${t(locale, 'toastLoadedSharedSuite')} (${imported.name})`);
+          }}
+          onImportAndRun={(ready) => {
+            const uniqueId = suites.some((s) => s.id === ready.id)
+              ? `${ready.id}-shared-${Date.now().toString(36)}`
+              : ready.id;
+            const imported = { ...ready, id: uniqueId };
+            setSuites((prev) => [imported, ...prev]);
+            setActiveSuiteId(uniqueId);
+            setSharePreview(null);
+            pushToast('success', `${t(locale, 'toastLoadedSharedSuite')} (${imported.name})`);
+            void runSuiteNow(imported);
+          }}
         />
       )}
 

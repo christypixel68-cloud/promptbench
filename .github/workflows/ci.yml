@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run typecheck
@@ -21,17 +21,21 @@ jobs:
       - run: npm run build
       - name: Run PromptBench CLI v3 JSON, YAML, CSV & SARIF Regression Gates
         run: |
-          node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json \
+          node ./cli/promptbench.mjs eval ./examples/support-triage.promptbench.json \
             --models sim-frontier-v2,sim-fast-mini \
             --repeat 2 \
             --concurrency 4 \
-            --min-pass-rate 90 \
+            --gate-mode selected \
+            --variant production \
+            --min-pass-rate 95 \
             --markdown triage-report.md \
             --junit triage-junit.xml \
             --sarif triage.sarif.json \
             --csv triage.csv
-          node ./cli/promptbench.mjs ./examples/rag-faithfulness.promptbench.yaml \
-            --min-pass-rate 90
+          node ./cli/promptbench.mjs eval ./examples/rag-faithfulness.promptbench.yaml \
+            --gate-mode selected \
+            --variant production \
+            --min-pass-rate 95
       - name: Upload Evaluation Artifacts
         uses: actions/upload-artifact@v4
         with:

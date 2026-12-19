@@ -3,6 +3,8 @@ export interface ModelPricing {
   outputPer1M: number;
 }
 
+export const PRICING_UPDATED_AT = '2026-12';
+
 const PRICING_TABLE: Record<string, ModelPricing> = {
   'gpt-4o': { inputPer1M: 2.5, outputPer1M: 10.0 },
   'gpt-4o-mini': { inputPer1M: 0.15, outputPer1M: 0.6 },
@@ -63,10 +65,13 @@ export function estimateCostUsd(
   model: string,
   promptTokens: number,
   completionTokens: number,
-  providerKind?: string
+  providerKind?: string,
+  customPricing?: { inputPer1M?: number; outputPer1M?: number }
 ): number {
-  const p = getModelPricing(model, providerKind);
-  return (promptTokens * p.inputPer1M + completionTokens * p.outputPer1M) / 1_000_000;
+  const base = getModelPricing(model, providerKind);
+  const inRate = customPricing?.inputPer1M ?? base.inputPer1M;
+  const outRate = customPricing?.outputPer1M ?? base.outputPer1M;
+  return (promptTokens * inRate + completionTokens * outRate) / 1_000_000;
 }
 
 export function formatUsd(usd: number): string {

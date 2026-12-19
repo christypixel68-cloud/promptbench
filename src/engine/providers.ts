@@ -1,5 +1,6 @@
-import type { ProviderConfig } from '../types';
-import { estimateTokens } from './tokens';
+import type { ProviderConfig } from '../types.ts';
+import { redactSecrets } from './security.ts';
+import { estimateTokens } from './tokens.ts';
 
 export interface ProviderCallRequest {
   provider: ProviderConfig;
@@ -7,6 +8,7 @@ export interface ProviderCallRequest {
   userPrompt: string;
   temperature?: number;
   trialSeed?: number;
+  bypassCache?: boolean;
   signal?: AbortSignal;
   onToken?: (accumulatedText: string, ttftMs: number) => void;
 }
@@ -18,6 +20,7 @@ export interface ProviderCallResponse {
   tokensPerSec: number;
   promptTokens: number;
   completionTokens: number;
+  tokenCountSource?: 'official' | 'estimated';
   cached?: boolean;
   retriesUsed?: number;
 }
@@ -442,10 +445,19 @@ async function callOpenAICompatible(req: ProviderCallRequest): Promise<ProviderC
   };
   const output = data.choices?.[0]?.message?.content ?? '';
   const latencyMs = Math.round(performance.now() - started);
+  const hasOfficialUsage = typeof data.usage?.prompt_tokens === 'number';
   const promptTokens = data.usage?.prompt_tokens ?? estimateTokens(req.systemPrompt + req.userPrompt);
   const completionTokens = data.usage?.completion_tokens ?? estimateTokens(output);
   const tokensPerSec = Math.round((completionTokens / Math.max(0.05, latencyMs / 1000)) * 10) / 10;
-  return { output, latencyMs, ttftMs: latencyMs, tokensPerSec, promptTokens, completionTokens };
+  return {
+    output,
+    latencyMs,
+    ttftMs: latencyMs,
+    tokensPerSec,
+    promptTokens,
+    completionTokens,
+    tokenCountSource: hasOfficialUsage ? 'official' : 'estimated',
+  };
 }
 
 async function callGemini(req: ProviderCallRequest): Promise<ProviderCallResponse> {
@@ -748,10 +760,14 @@ async function dispatchOnce(req: ProviderCallRequest): Promise<ProviderCallRespo
  */
 export async function invokeProvider(req: ProviderCallRequest): Promise<ProviderCallResponse> {
   const temp = req.temperature ?? req.provider.temperature;
-  // Cache single-run calls (`trialSeed === 0`) or deterministic `temp === 0` repeats, while bypassing cache on `temp > 0` multi-run variance trials (`trialSeed > 0`)
-  const cacheEligible = Boolean(req.provider.useCache) && ((req.trialSeed ?? 0) === 0 || temp === 0);
+  // Bypass cache whenever `bypassCache` is set (e.g. Strict mode, Repeat > 1 independent sampling, or Connection Ping),
+  // or when trialSeed > 0 (multi-run sampling).
+  const cacheEligible =
+    !req.bypassCache &&
+    Boolean(req.provider.useCache) &&
+    (req.trialSeed ?? 0) === 0;
   const cacheKey = cacheEligible
-    ? `${req.provider.kind}:${req.provider.baseUrl ?? ''}:${req.provider.model}:t=${temp}:${req.systemPrompt}|||${req.userPrompt}`
+    ? `${req.provider.kind}:${req.provider.baseUrl ?? ''}:${req.provider.model}:t=${temp}:topP=${req.provider.topP ?? ''}:max=${req.provider.maxTokens}:${req.systemPrompt}|||${req.userPrompt}`
     : '';
 
   if (cacheEligible && RESPONSE_CACHE.has(cacheKey)) {
@@ -769,7 +785,12 @@ export async function invokeProvider(req: ProviderCallRequest): Promise<Provider
     try {
       const res = await dispatchOnce({ ...req, signal });
       cleanup();
-      const enriched: ProviderCallResponse = { ...res, cached: false, retriesUsed: attempt };
+      const enriched: ProviderCallResponse = {
+        ...res,
+        tokenCountSource: res.tokenCountSource ?? 'estimated',
+        cached: false,
+        retriesUsed: attempt,
+      };
       if (cacheEligible) {
         if (RESPONSE_CACHE.size > 500) RESPONSE_CACHE.clear();
         RESPONSE_CACHE.set(cacheKey, enriched);
@@ -785,7 +806,8 @@ export async function invokeProvider(req: ProviderCallRequest): Promise<Provider
         (err instanceof TypeError && /fetch|network/i.test(err.message));
 
       if (!isRetryable || attempt >= maxRetries) {
-        throw err;
+        const cleanMsg = redactSecrets((err as Error).message || 'Unknown provider error');
+        throw new Error(cleanMsg);
       }
       attempt++;
       const backoffMs = Math.min(4000, 350 * 2 ** (attempt - 1) + Math.floor(Math.random() * 180));
@@ -799,10 +821,17 @@ export async function testProviderConnection(
 ): Promise<{ ok: boolean; latencyMs: number; preview: string; error?: string }> {
   try {
     const res = await invokeProvider({
-      provider: { ...provider, maxTokens: Math.min(64, provider.maxTokens || 64), timeoutMs: 12_000, maxRetries: 0 },
+      provider: {
+        ...provider,
+        useCache: false,
+        maxTokens: Math.min(64, provider.maxTokens || 64),
+        timeoutMs: 12_000,
+        maxRetries: 0,
+      },
       systemPrompt: 'Reply with OK.',
       userPrompt: 'Ping connectivity check.',
       temperature: 0,
+      bypassCache: true,
     });
     return {
       ok: true,
@@ -814,7 +843,7 @@ export async function testProviderConnection(
       ok: false,
       latencyMs: 0,
       preview: '',
-      error: (err as Error).message,
+      error: redactSecrets((err as Error).message),
     };
   }
 }

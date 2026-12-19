@@ -2,15 +2,15 @@
 
 <img src="./docs/banner.jpg" alt="PromptBench — Local-First AI Prompt Evaluation, Diff, Red-Team & Regression Workbench" width="100%" />
 
-# PromptBench v3.0
+# PromptBench v3.1
 
-**Local-First AI Prompt Evaluation, Multi-Model Arena, Diff, Red-Team & Regression Workbench (Web Studio + CLI)**
+**Local-First LLM Evaluation, Prompt Optimization & Quality Regression Platform (Web Studio + Unified CLI)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Release-v3.0.0-8b5cf6.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Release-v3.1.0-8b5cf6.svg)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646cff.svg)](https://vite.dev/)
-[![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-10b981.svg)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.18%2B%20%7C%2024-10b981.svg)](https://nodejs.org/)
 [![Zero Cloud Lock-in](https://img.shields.io/badge/Privacy-100%25%20Local--First-059669.svg)](#security--privacy)
 
 *Test, stream, fuzz, diff, auto-optimize, and benchmark prompts across **OpenAI**, **Google Gemini**, **Anthropic Claude**, **DeepSeek**, **OpenRouter**, **Groq**, and **Ollama** — 100% locally with zero SaaS telemetry.*
@@ -40,7 +40,7 @@ Compare prompt variants × models side-by-side with **real-time token streaming*
 <img src="./docs/screenshot-matrix.png" alt="PromptBench Evaluation Matrix" width="100%" />
 
 ### 2. Failure-Driven Prompt Auto-Optimizer & Fast 1D-LCS Word Diff
-Turn failing assertions into hardened prompts in one click: PromptBench analyzes failing JSON schemas, injection leaks, tool-policy violations, or rubric misses, proposes an upgraded variant with a **word-level LCS diff**, and re-runs the benchmark to prove the lift (`0% → 100%`).
+Turn failing assertions into hardened prompts in one click: PromptBench analyzes failing JSON schemas, injection leaks, tool-policy violations, or rubric misses, proposes an upgraded variant with a **word-level LCS diff**, and re-runs the benchmark to measure the pass-rate lift (achieving `0% → 100%` on the built-in deterministic simulator suites; actual gains on live LLMs depend on task complexity and model capability).
 
 <img src="./docs/screenshot-optimize.png" alt="PromptBench Auto-Optimizer Proposal Modal" width="100%" />
 
@@ -105,14 +105,18 @@ npm run eval:arena
 # Evaluate a Git-friendly YAML RAG suite with CI pass-rate threshold
 npm run eval:yaml
 
-# Run against OpenAI / DeepSeek / OpenRouter / Groq with Markdown, JUnit, CSV & GitHub SARIF 2.1.0
-OPENAI_API_KEY=sk-... node cli/promptbench.mjs examples/support-triage.promptbench.json \
+# Enforce strict production variant gate + P95 latency & unit cost SLAs in CI
+OPENAI_API_KEY=sk-... node cli/promptbench.mjs eval examples/support-triage.promptbench.json \
   --provider openai \
   --models gpt-4o-mini,gpt-4.1-mini \
+  --mode strict \
+  --gate-mode selected \
+  --variant production \
+  --min-pass-rate 95 \
+  --max-p95-latency 3000 \
+  --max-cost 0.01 \
   --concurrency 4 \
-  --retries 2 \
   --repeat 3 \
-  --min-pass-rate 90 \
   --markdown pr-report.md \
   --junit junit.xml \
   --sarif security.sarif.json \
@@ -167,7 +171,7 @@ promptbench/
 
 ## Security & Privacy
 
-PromptBench is strictly **local-first**: browser API keys stay exclusively inside `localStorage` on your machine and connect directly to your chosen provider, while `js-eval` assertions run inside a hardened global-blocking sandbox. See [SECURITY.md](./SECURITY.md) for details.
+PromptBench is strictly **local-first**: browser API keys default to **volatile tab memory (`persistApiKeys = false`)** unless you explicitly opt in to local persistence, `#pb=` share links open in a **Read-Only Security Preview Modal** before running, and `js-eval` restricts expressions to pure side-effect-free checks (disabled by default on external suites). See [SECURITY.md](./SECURITY.md) for full details.
 
 ---
 

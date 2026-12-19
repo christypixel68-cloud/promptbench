@@ -4,8 +4,8 @@ import type {
   OptimizationSuggestion,
   PromptVariant,
   ProviderConfig,
-} from '../types';
-import { extractJson } from './assertions';
+} from '../types.ts';
+import { extractJson } from './assertions.ts';
 
 export function synthesizeHeuristicOptimization(params: {
   suite: EvalSuite;

@@ -8,6 +8,9 @@ interface ProvidersModalProps {
   locale: Locale;
   providers: ProviderConfig[];
   activeIds: string[];
+  persistApiKeys: boolean;
+  onTogglePersistKeys: (persist: boolean) => void;
+  onPurgeAllKeys: () => void;
   onToggleActive: (id: string) => void;
   onUpdate: (providers: ProviderConfig[]) => void;
   onClose: () => void;
@@ -24,6 +27,9 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
   locale,
   providers,
   activeIds,
+  persistApiKeys,
+  onTogglePersistKeys,
+  onPurgeAllKeys,
   onToggleActive,
   onUpdate,
   onClose,
@@ -312,24 +318,46 @@ export const ProvidersModal: React.FC<ProvidersModalProps> = ({
               </div>
             )}
 
-            <div className="pt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={pinging}
-                onClick={() => void handleTestConnection()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs font-medium pb-text-soft cursor-pointer disabled:opacity-50"
-              >
-                <Wifi className="w-3.5 h-3.5 text-indigo-400" />
-                {pinging ? t(locale, 'testingConn') : t(locale, 'testConnBtn')}
-              </button>
+            <div className="pt-2 border-t pb-border space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <label className="inline-flex items-center gap-2 cursor-pointer pb-text-soft">
+                  <input
+                    type="checkbox"
+                    checked={persistApiKeys}
+                    onChange={(e) => onTogglePersistKeys(e.target.checked)}
+                    className="accent-indigo-500 rounded cursor-pointer"
+                  />
+                  <span>{t(locale, 'persistKeysToggle')}</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={onPurgeAllKeys}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[11px] font-medium cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  {t(locale, 'purgeKeysBtn')}
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
-              >
-                {t(locale, 'saveAndClose')}
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={pinging}
+                  onClick={() => void handleTestConnection()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs font-medium pb-text-soft cursor-pointer disabled:opacity-50"
+                >
+                  <Wifi className="w-3.5 h-3.5 text-indigo-400" />
+                  {pinging ? t(locale, 'testingConn') : t(locale, 'testConnBtn')}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {t(locale, 'saveAndClose')}
+                </button>
+              </div>
             </div>
           </div>
         </div>
