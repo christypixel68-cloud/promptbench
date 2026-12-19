@@ -73,7 +73,12 @@ export function App() {
   const [repeatCount, setRepeatCount] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<TabKey>('matrix');
   const [theme, setTheme] = useState<ThemeMode>(() => loadStored<ThemeMode>(STORAGE_THEME, 'dark'));
-  const [locale, setLocale] = useState<Locale>(() => loadStored<Locale>(STORAGE_LOCALE, 'en'));
+  const [locale, setLocale] = useState<Locale>(() =>
+    loadStored<Locale>(
+      STORAGE_LOCALE,
+      typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    )
+  );
 
   const [showProvidersModal, setShowProvidersModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
@@ -122,6 +127,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     try {
       localStorage.setItem(STORAGE_LOCALE, JSON.stringify(locale));
     } catch {
