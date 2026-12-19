@@ -1,9 +1,9 @@
 {
   "name": "promptbench",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": false,
   "type": "module",
-  "description": "Local-First AI Prompt Evaluation, Multi-Model Arena, Diff & Regression Workbench (Web Studio + CLI)",
+  "description": "Local-First AI Prompt Evaluation, Multi-Model Arena, Diff, Red-Team & Regression Workbench (Web Studio + CLI)",
   "keywords": [
     "llm",
     "prompt-engineering",
@@ -12,6 +12,8 @@
     "benchmark",
     "ai-testing",
     "llm-as-a-judge",
+    "agents",
+    "sarif",
     "openai",
     "gemini",
     "anthropic",
@@ -30,7 +32,8 @@
     "typecheck": "tsc --noEmit",
     "eval": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json",
     "eval:yaml": "node ./cli/promptbench.mjs ./examples/rag-faithfulness.promptbench.yaml --min-pass-rate 90",
-    "eval:arena": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --models sim-frontier-v2,sim-fast-mini --repeat 3"
+    "eval:arena": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --models sim-frontier-v2,sim-fast-mini --repeat 3 --concurrency 4",
+    "eval:sarif": "node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json --sarif ./promptbench.sarif.json --csv ./promptbench.csv"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

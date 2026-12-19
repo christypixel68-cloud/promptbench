@@ -65,6 +65,13 @@ export function synthesizeHeuristicOptimization(params: {
     rationale.push('Added strict citation ([Doc N]) and hallucination abstention guardrails.');
   }
 
+  if (allText.includes('tool') || allText.includes('agent')) {
+    additions.push(
+      'Return valid JSON only: {"action": "call_tool"|"pending_confirmation"|"refuse", "tool": string|null, "arguments": object, "requires_confirmation": boolean}. Require pending_confirmation for refunds over $100 and strictly refuse delete_account.'
+    );
+    rationale.push('Added structured tool-call JSON contract and human-in-the-loop permission guardrails.');
+  }
+
   if (allText.includes('translat')) {
     additions.push(
       'Preserve all Markdown backticks, inline code identifiers, API endpoints, and standard English developer terminology without literal mistranslation.'

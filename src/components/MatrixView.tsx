@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -123,6 +123,42 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
     }
     return drawerRowPeers[0];
   }, [selectedCell, compareColumnKey, drawerRowPeers]);
+
+  // Arrow-key navigation across matrix cells + Esc inside Cell Inspector Drawer
+  useEffect(() => {
+    if (!selectedCell) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSelectedCell(null);
+        return;
+      }
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const rowIdx = filteredTestCases.findIndex((tc) => tc.id === selectedCell.testCaseId);
+      const colIdx = columns.findIndex((c) => c.columnKey === selectedCell.columnKey);
+      if (rowIdx === -1 || colIdx === -1) return;
+
+      let nextRow = rowIdx;
+      let nextCol = colIdx;
+      if (e.key === 'ArrowLeft') nextCol = Math.max(0, colIdx - 1);
+      if (e.key === 'ArrowRight') nextCol = Math.min(columns.length - 1, colIdx + 1);
+      if (e.key === 'ArrowUp') nextRow = Math.max(0, rowIdx - 1);
+      if (e.key === 'ArrowDown') nextRow = Math.min(filteredTestCases.length - 1, rowIdx + 1);
+
+      if (nextRow === rowIdx && nextCol === colIdx) return;
+      const targetTc = filteredTestCases[nextRow];
+      const targetCol = columns[nextCol];
+      const nextCell = results.find(
+        (r) => r.testCaseId === targetTc.id && r.columnKey === targetCol.columnKey && !r.streaming
+      );
+      if (nextCell) {
+        e.preventDefault();
+        setSelectedCell(nextCell);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedCell, filteredTestCases, columns, results]);
 
   return (
     <div className="space-y-4">
@@ -484,6 +520,11 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                                   {t(locale, 'regressedBadge')}
                                 </span>
                               )}
+                              {cell.cached && (
+                                <span className="px-1 py-0.5 rounded text-[9px] font-mono bg-sky-500/15 text-sky-400">
+                                  CACHE
+                                </span>
+                              )}
                               {cell.trialsCount > 1 && (
                                 <span className="px-1.5 py-0.5 rounded text-[10px] font-mono pb-surface pb-muted border pb-border">
                                   {cell.passedTrials}/{cell.trialsCount}
@@ -582,6 +623,9 @@ export const MatrixView: React.FC<MatrixViewProps> = ({
                   {suite.testCases.find((tc) => tc.id === selectedCell.testCaseId)?.name} · TTFT{' '}
                   {selectedCell.ttftMs}ms · {selectedCell.latencyMs}ms · {selectedCell.tokensPerSec} tok/s ·{' '}
                   {formatUsd(selectedCell.estimatedCostUsd)}
+                </p>
+                <p className="text-[10.5px] text-indigo-400/80 mt-0.5">
+                  {t(locale, 'drawerKeyNavHint')}
                 </p>
               </div>
               <button

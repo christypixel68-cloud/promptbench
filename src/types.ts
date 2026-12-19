@@ -12,6 +12,9 @@ export interface ProviderConfig {
   baseUrl?: string;
   temperature: number;
   maxTokens: number;
+  timeoutMs?: number;
+  maxRetries?: number;
+  useCache?: boolean;
   enabled: boolean;
 }
 
@@ -41,17 +44,28 @@ export type AssertionType =
   | 'js-eval'
   | 'llm-rubric';
 
-export interface JsonSchemaSpec {
+export interface JsonSchemaPropertySpec {
+  type: 'string' | 'number' | 'boolean' | 'array' | 'object';
+  enum?: Array<string | number | boolean>;
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  minItems?: number;
+  maxItems?: number;
+  items?: JsonSchemaPropertySpec;
   required?: string[];
-  properties?: Record<
-    string,
-    {
-      type: 'string' | 'number' | 'boolean' | 'array' | 'object';
-      enum?: Array<string | number | boolean>;
-      min?: number;
-      max?: number;
-    }
-  >;
+  properties?: Record<string, JsonSchemaPropertySpec>;
+}
+
+export interface JsonSchemaSpec {
+  type?: 'object' | 'array';
+  required?: string[];
+  minItems?: number;
+  maxItems?: number;
+  items?: JsonSchemaPropertySpec;
+  properties?: Record<string, JsonSchemaPropertySpec>;
 }
 
 export interface AssertionRule {
@@ -114,6 +128,8 @@ export interface CellEvalResult {
   renderedUser: string;
   output: string;
   streaming?: boolean;
+  cached?: boolean;
+  retriesUsed?: number;
   error?: string;
   latencyMs: number;
   ttftMs: number;

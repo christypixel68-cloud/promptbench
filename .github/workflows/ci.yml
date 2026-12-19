@@ -19,14 +19,17 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Run PromptBench CLI JSON & YAML Regression Gates
+      - name: Run PromptBench CLI v3 JSON, YAML, CSV & SARIF Regression Gates
         run: |
           node ./cli/promptbench.mjs ./examples/support-triage.promptbench.json \
             --models sim-frontier-v2,sim-fast-mini \
             --repeat 2 \
+            --concurrency 4 \
             --min-pass-rate 90 \
             --markdown triage-report.md \
-            --junit triage-junit.xml
+            --junit triage-junit.xml \
+            --sarif triage.sarif.json \
+            --csv triage.csv
           node ./cli/promptbench.mjs ./examples/rag-faithfulness.promptbench.yaml \
             --min-pass-rate 90
       - name: Upload Evaluation Artifacts
@@ -36,3 +39,5 @@ jobs:
           path: |
             triage-report.md
             triage-junit.xml
+            triage.sarif.json
+            triage.csv

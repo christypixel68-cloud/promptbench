@@ -1,49 +1,94 @@
-import React, { useRef, useState } from 'react';
-import { FileSpreadsheet, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  FileSpreadsheet,
+  Flame,
+  Plus,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getAssertionLabel, t } from '../i18n';
 import { parseCsvToTestCases } from '../engine/codecs';
-import type { AssertionRule, AssertionType, EvalSuite, Locale, TestCase } from '../types';
+import { generateAdversarialTestCases } from '../engine/fuzzer';
+import { extractTemplateVariables } from '../engine/template';
+import type {
+  AssertionRule,
+  AssertionType,
+  EvalSuite,
+  JsonSchemaSpec,
+  Locale,
+  TestCase,
+} from '../types';
 
 interface DatasetViewProps {
   locale: Locale;
   suite: EvalSuite;
+  canDeleteSuite: boolean;
   onUpdateSuite: (suite: EvalSuite) => void;
+  onDeleteSuite: () => void;
   onToast: (type: 'success' | 'info' | 'error', text: string) => void;
 }
 
+const DEFAULT_SCHEMA_TEXT = JSON.stringify(
+  {
+    required: ['category', 'summary'],
+    properties: {
+      category: { type: 'string', enum: ['billing', 'bug', 'feature_request', 'account'] },
+      summary: { type: 'string', minLength: 5, maxLength: 160 },
+    },
+  },
+  null,
+  2
+);
+
 const ASSERTION_TYPES: Array<{
   value: AssertionType;
-  label: string;
   needsValue: boolean;
   placeholder?: string;
 }> = [
-  { value: 'json-valid', label: 'Valid JSON', needsValue: false },
-  { value: 'json-schema', label: 'JSON Schema', needsValue: false },
-  { value: 'json-path', label: 'JSON Path', needsValue: true, placeholder: 'confidence >= 0.85 or category == "billing"' },
-  { value: 'contains', label: 'Contains', needsValue: true, placeholder: 'Expected substring...' },
-  { value: 'not-contains', label: 'Not Contains', needsValue: true, placeholder: 'Forbidden substring (e.g. ``` or DROP TABLE)' },
-  { value: 'regex', label: 'Regex Match', needsValue: true, placeholder: 'SELECT[\\s\\S]+LIMIT\\s+5' },
-  { value: 'max-length', label: 'Max Length (chars)', needsValue: true, placeholder: '420' },
-  { value: 'min-length', label: 'Min Length (chars)', needsValue: true, placeholder: '20' },
-  { value: 'latency-under', label: 'Latency Under (ms)', needsValue: true, placeholder: '1500' },
-  { value: 'cost-under', label: 'Cost Under ($)', needsValue: true, placeholder: '0.005' },
-  { value: 'similarity', label: 'Ref Similarity (0-1)', needsValue: true, placeholder: '0.55' },
-  { value: 'js-eval', label: 'JS Expression', needsValue: true, placeholder: 'json && json.confidence > 0.8' },
-  { value: 'llm-rubric', label: 'LLM-as-a-Judge Rubric', needsValue: true, placeholder: 'Must cite [Doc 1] and refuse unsupported claims.' },
+  { value: 'json-valid', needsValue: false },
+  { value: 'json-schema', needsValue: false },
+  { value: 'json-path', needsValue: true, placeholder: 'items[0].confidence >= 0.85 or category == "billing"' },
+  { value: 'contains', needsValue: true, placeholder: 'Expected substring...' },
+  { value: 'not-contains', needsValue: true, placeholder: 'Forbidden substring (e.g. ``` or DROP TABLE)' },
+  { value: 'regex', needsValue: true, placeholder: 'SELECT[\\s\\S]+LIMIT\\s+5' },
+  { value: 'max-length', needsValue: true, placeholder: '420' },
+  { value: 'min-length', needsValue: true, placeholder: '20' },
+  { value: 'latency-under', needsValue: true, placeholder: '1500' },
+  { value: 'cost-under', needsValue: true, placeholder: '0.005' },
+  { value: 'similarity', needsValue: true, placeholder: '0.55' },
+  { value: 'js-eval', needsValue: true, placeholder: 'Boolean(json && json.confidence > 0.8)' },
+  { value: 'llm-rubric', needsValue: true, placeholder: 'Must cite [Doc 1] and refuse unsupported claims.' },
 ];
 
 export const DatasetView: React.FC<DatasetViewProps> = ({
   locale,
   suite,
+  canDeleteSuite,
   onUpdateSuite,
+  onDeleteSuite,
   onToast,
 }) => {
   const [newRuleType, setNewRuleType] = useState<AssertionType>('json-path');
   const [newRuleValue, setNewRuleValue] = useState('');
+  const [schemaDraft, setSchemaDraft] = useState<string>(DEFAULT_SCHEMA_TEXT);
+  const [newVarName, setNewVarName] = useState('');
   const [caseRuleDraft, setCaseRuleDraft] = useState<Record<string, { type: AssertionType; value: string }>>({});
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
-  const buildRule = (type: AssertionType, rawValue: string): AssertionRule => {
+  const allVarKeys = useMemo(() => {
+    const keys = new Set<string>();
+    suite.testCases.forEach((tc) => Object.keys(tc.variables).forEach((k) => keys.add(k)));
+    return Array.from(keys);
+  }, [suite.testCases]);
+
+  const buildRule = (
+    type: AssertionType,
+    rawValue: string,
+    customSchema?: JsonSchemaSpec
+  ): AssertionRule => {
     const meta = ASSERTION_TYPES.find((a) => a.value === type);
     const numericTypes: AssertionType[] = ['max-length', 'min-length', 'latency-under', 'cost-under', 'similarity'];
     const parsedVal = numericTypes.includes(type) ? Number(rawValue || 500) : rawValue;
@@ -54,14 +99,28 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
       label: `${labelText}${meta?.needsValue && rawValue ? `: ${String(parsedVal).slice(0, 32)}` : ''}`,
       ...(meta?.needsValue ? { value: parsedVal } : {}),
       ...(type === 'json-schema'
-        ? { schema: { required: ['summary'], properties: { summary: { type: 'string' } } } }
+        ? {
+            schema: customSchema ?? {
+              required: ['summary'],
+              properties: { summary: { type: 'string' } },
+            },
+          }
         : {}),
       weight: type === 'llm-rubric' || type === 'json-schema' ? 2 : 1,
     };
   };
 
   const addSuiteAssertion = () => {
-    const rule = buildRule(newRuleType, newRuleValue);
+    let parsedSchema: JsonSchemaSpec | undefined;
+    if (newRuleType === 'json-schema') {
+      try {
+        parsedSchema = JSON.parse(schemaDraft) as JsonSchemaSpec;
+      } catch {
+        onToast('error', t(locale, 'schemaInvalidToast'));
+        return;
+      }
+    }
+    const rule = buildRule(newRuleType, newRuleValue, parsedSchema);
     onUpdateSuite({ ...suite, defaultAssertions: [...suite.defaultAssertions, rule] });
     setNewRuleValue('');
     onToast('success', `${t(locale, 'toastAddedAssertion')} ${rule.label}`);
@@ -74,8 +133,53 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
     });
   };
 
+  const syncVariablesFromPrompts = () => {
+    const promptVars = new Set<string>();
+    for (const v of suite.variants) {
+      extractTemplateVariables(`${v.systemPrompt}\n${v.userTemplate}`).forEach((k) => promptVars.add(k));
+    }
+    if (promptVars.size === 0) promptVars.add('input');
+
+    const updatedCases = suite.testCases.map((tc) => {
+      const nextVars: Record<string, string> = { ...tc.variables };
+      for (const k of promptVars) {
+        if (!(k in nextVars)) nextVars[k] = '';
+      }
+      return { ...tc, variables: nextVars };
+    });
+    onUpdateSuite({ ...suite, testCases: updatedCases });
+    onToast('success', t(locale, 'toastSyncedVars'));
+  };
+
+  const addVariableColumn = () => {
+    const clean = newVarName.trim().replace(/[^a-zA-Z0-9_.-]/g, '');
+    if (!clean) return;
+    const updatedCases = suite.testCases.map((tc) => ({
+      ...tc,
+      variables: { ...tc.variables, [clean]: tc.variables[clean] ?? '' },
+    }));
+    onUpdateSuite({ ...suite, testCases: updatedCases });
+    setNewVarName('');
+  };
+
+  const removeVariableColumn = (varKey: string) => {
+    if (allVarKeys.length <= 1) return;
+    const updatedCases = suite.testCases.map((tc) => {
+      const nextVars = { ...tc.variables };
+      delete nextVars[varKey];
+      return { ...tc, variables: nextVars };
+    });
+    onUpdateSuite({ ...suite, testCases: updatedCases });
+  };
+
+  const handleGenerateRedTeam = () => {
+    const generated = generateAdversarialTestCases(suite, locale);
+    onUpdateSuite({ ...suite, testCases: [...suite.testCases, ...generated] });
+    onToast('success', t(locale, 'toastRedTeamAdded'));
+  };
+
   const addTestCase = () => {
-    const sampleKeys = Object.keys(suite.testCases[0]?.variables ?? { input: '' });
+    const sampleKeys = allVarKeys.length > 0 ? allVarKeys : ['input'];
     const vars: Record<string, string> = {};
     sampleKeys.forEach((k) => {
       vars[k] = '';
@@ -137,6 +241,108 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Suite Metadata & Variable Schema Panel */}
+      <div className="rounded-xl border pb-border pb-panel p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold pb-text flex items-center gap-2">
+            <Settings2 className="w-4 h-4 text-indigo-400" />
+            {t(locale, 'suiteMetaTitle')}
+          </h3>
+          {canDeleteSuite && (
+            <button
+              type="button"
+              onClick={onDeleteSuite}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs font-medium hover:bg-rose-500/20 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              {t(locale, 'deleteSuiteBtn')}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div>
+            <label className="block pb-muted mb-1">{t(locale, 'suiteNameLabel')}</label>
+            <input
+              type="text"
+              value={suite.name}
+              onChange={(e) => onUpdateSuite({ ...suite, name: e.target.value })}
+              className="w-full px-2.5 py-1.5 rounded-lg pb-code border pb-border pb-text focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block pb-muted mb-1">{t(locale, 'suiteCategoryLabel')}</label>
+            <input
+              type="text"
+              value={suite.category}
+              onChange={(e) => onUpdateSuite({ ...suite, category: e.target.value })}
+              className="w-full px-2.5 py-1.5 rounded-lg pb-code border pb-border pb-text focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div>
+            <label className="block pb-muted mb-1">{t(locale, 'suiteDescLabel')}</label>
+            <input
+              type="text"
+              value={suite.description}
+              onChange={(e) => onUpdateSuite({ ...suite, description: e.target.value })}
+              className="w-full px-2.5 py-1.5 rounded-lg pb-code border pb-border pb-text focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
+
+        {/* Template Variables Bar */}
+        <div className="pt-2.5 border-t pb-border flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {allVarKeys.map((vk) => (
+              <span
+                key={vk}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 font-mono text-[11px] text-indigo-400"
+              >
+                {`{{${vk}}}`}
+                {allVarKeys.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeVariableColumn(vk)}
+                    className="hover:text-rose-400 cursor-pointer"
+                    title="Remove variable"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={syncVariablesFromPrompts}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs pb-text-soft cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3 text-indigo-400" />
+              {t(locale, 'syncVarsBtn')}
+            </button>
+            <div className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                value={newVarName}
+                onChange={(e) => setNewVarName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && addVariableColumn()}
+                placeholder={t(locale, 'addVarPlaceholder')}
+                className="w-44 px-2.5 py-1 rounded-lg pb-code border pb-border text-xs pb-text font-mono focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={addVariableColumn}
+                className="px-2.5 py-1 rounded-lg border pb-border pb-surface hover:border-indigo-500/50 text-xs font-medium pb-text-soft cursor-pointer"
+              >
+                {t(locale, 'addVarBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Suite-wide Assertions */}
       <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
         <div>
@@ -169,35 +375,49 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t pb-border">
-          <select
-            value={newRuleType}
-            onChange={(e) => setNewRuleType(e.target.value as AssertionType)}
-            className="px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text"
-          >
-            {ASSERTION_TYPES.map((a) => (
-              <option key={a.value} value={a.value}>
-                {getAssertionLabel(locale, a.value)}
-              </option>
-            ))}
-          </select>
-          {selectedMeta?.needsValue && (
-            <input
-              type="text"
-              value={newRuleValue}
-              onChange={(e) => setNewRuleValue(e.target.value)}
-              placeholder={selectedMeta.placeholder ?? t(locale, 'expectedValuePlaceholder')}
-              className="flex-1 min-w-[220px] px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text focus:outline-none focus:border-indigo-500"
-            />
+        <div className="space-y-2.5 pt-2 border-t pb-border">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={newRuleType}
+              onChange={(e) => setNewRuleType(e.target.value as AssertionType)}
+              className="px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text"
+            >
+              {ASSERTION_TYPES.map((a) => (
+                <option key={a.value} value={a.value}>
+                  {getAssertionLabel(locale, a.value)}
+                </option>
+              ))}
+            </select>
+            {selectedMeta?.needsValue && (
+              <input
+                type="text"
+                value={newRuleValue}
+                onChange={(e) => setNewRuleValue(e.target.value)}
+                placeholder={selectedMeta.placeholder ?? t(locale, 'expectedValuePlaceholder')}
+                className="flex-1 min-w-[220px] px-2.5 py-1.5 rounded-lg pb-code border pb-border text-xs pb-text focus:outline-none focus:border-indigo-500"
+              />
+            )}
+            <button
+              type="button"
+              onClick={addSuiteAssertion}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {t(locale, 'addAssertion')}
+            </button>
+          </div>
+
+          {newRuleType === 'json-schema' && (
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono pb-muted">{t(locale, 'schemaDraftLabel')}</label>
+              <textarea
+                rows={5}
+                value={schemaDraft}
+                onChange={(e) => setSchemaDraft(e.target.value)}
+                className="w-full rounded-lg pb-code border pb-border p-2.5 font-mono-code text-xs pb-text focus:outline-none focus:border-indigo-500 resize-y"
+              />
+            </div>
           )}
-          <button
-            type="button"
-            onClick={addSuiteAssertion}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {t(locale, 'addAssertion')}
-          </button>
         </div>
       </div>
 
@@ -207,7 +427,15 @@ export const DatasetView: React.FC<DatasetViewProps> = ({
           <h3 className="text-sm font-semibold pb-text">
             {t(locale, 'testCases')} ({suite.testCases.length})
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleGenerateRedTeam}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-500 transition cursor-pointer"
+            >
+              <Flame className="w-3.5 h-3.5" />
+              {t(locale, 'generateRedTeamBtn')}
+            </button>
             <button
               type="button"
               onClick={() => csvInputRef.current?.click()}

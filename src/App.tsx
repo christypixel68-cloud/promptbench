@@ -15,6 +15,7 @@ import {
   Play,
   Repeat,
   RotateCcw,
+  Share2,
   Square,
   Sun,
   Upload,
@@ -22,9 +23,11 @@ import {
 import { DEFAULT_PROVIDERS, PRESET_SUITES } from './data/presets';
 import { parseSuiteText } from './engine/codecs';
 import { downloadTextFile } from './engine/export';
+import { generateAdversarialTestCases } from './engine/fuzzer';
 import { generatePromptOptimization, synthesizeHeuristicOptimization } from './engine/optimizer';
 import { invokeProvider } from './engine/providers';
 import { computeRegressionMap, runEvalSuite, summarizeColumns } from './engine/runner';
+import { decodeSuiteFromHash, encodeSuiteToHash } from './engine/share';
 import { getSuiteDisplay, t } from './i18n';
 import type {
   CellEvalResult,
@@ -66,8 +69,20 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
+function loadSuitesWithPresetMigration(): EvalSuite[] {
+  const stored = loadStored<EvalSuite[]>(STORAGE_SUITES, []);
+  if (!Array.isArray(stored) || stored.length === 0) return PRESET_SUITES;
+  const existingIds = new Set(stored.map((s) => s.id));
+  const missingPresets = PRESET_SUITES.filter((p) => !existingIds.has(p.id));
+  if (missingPresets.length === 0) return stored;
+  // Insert any newly shipped preset suites right after the 2nd suite while keeping user edits intact
+  const next = [...stored];
+  next.splice(Math.min(2, next.length), 0, ...missingPresets);
+  return next;
+}
+
 export function App() {
-  const [suites, setSuites] = useState<EvalSuite[]>(() => loadStored(STORAGE_SUITES, PRESET_SUITES));
+  const [suites, setSuites] = useState<EvalSuite[]>(() => loadSuitesWithPresetMigration());
   const [activeSuiteId, setActiveSuiteId] = useState<string>(() => suites[0]?.id ?? PRESET_SUITES[0].id);
   const [providers, setProviders] = useState<ProviderConfig[]>(() =>
     loadStored(STORAGE_PROVIDERS, DEFAULT_PROVIDERS)
@@ -211,15 +226,34 @@ export function App() {
       setProgress({ completed: 0, total: totalCells });
       setResultsBySuite((prev) => ({ ...prev, [suiteToRun.id]: [] }));
 
-      const upsertCell = (cell: CellEvalResult) => {
+      // 60fps requestAnimationFrame batched cell updates to prevent React re-render thrashing on heavy streams
+      const pendingBuffer = new Map<string, CellEvalResult>();
+      let rafId: number | null = null;
+
+      const flushPending = () => {
+        rafId = null;
+        if (pendingBuffer.size === 0) return;
+        const batch = Array.from(pendingBuffer.values());
+        pendingBuffer.clear();
         setResultsBySuite((prev) => {
-          const list = prev[suiteToRun.id] ?? [];
-          const idx = list.findIndex((x) => x.id === cell.id);
-          if (idx === -1) return { ...prev, [suiteToRun.id]: [...list, cell] };
-          const copy = [...list];
-          copy[idx] = cell;
-          return { ...prev, [suiteToRun.id]: copy };
+          const list = [...(prev[suiteToRun.id] ?? [])];
+          for (const cell of batch) {
+            const idx = list.findIndex((x) => x.id === cell.id);
+            if (idx === -1) list.push(cell);
+            else list[idx] = cell;
+          }
+          return { ...prev, [suiteToRun.id]: list };
         });
+      };
+
+      const upsertCell = (cell: CellEvalResult, immediate = false) => {
+        pendingBuffer.set(cell.id, cell);
+        if (immediate || typeof requestAnimationFrame !== 'function') {
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          flushPending();
+        } else if (rafId === null) {
+          rafId = requestAnimationFrame(flushPending);
+        }
       };
 
       try {
@@ -229,10 +263,10 @@ export function App() {
           repeatCount,
           concurrency: 4,
           signal: controller.signal,
-          onCellUpdate: upsertCell,
+          onCellUpdate: (c) => upsertCell(c, false),
           onCellComplete: (cell, completed, total) => {
             setProgress({ completed, total });
-            upsertCell(cell);
+            upsertCell(cell, true);
           },
         });
         setHistory((prev) => [record, ...prev].slice(0, 20));
@@ -241,6 +275,8 @@ export function App() {
           pushToast('error', `Evaluation error: ${(err as Error).message}`);
         }
       } finally {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        flushPending();
         setRunning(false);
         abortRef.current = null;
       }
@@ -253,11 +289,33 @@ export function App() {
     pushToast('info', t(locale, 'toastStopped'));
   };
 
-  // Auto-run default suite on mount & launch guided tour once for first-time visitors
+  // Auto-load shared suite from `#pb=...` URL hash if present, then auto-run default suite
   useEffect(() => {
     if (initialAutoRanRef.current) return;
     initialAutoRanRef.current = true;
-    void runSuiteNow().then(() => {
+
+    const boot = async () => {
+      if (window.location.hash.startsWith('#pb=')) {
+        try {
+          const shared = await decodeSuiteFromHash(window.location.hash);
+          if (shared) {
+            const uniqueId = suites.some((s) => s.id === shared.id)
+              ? `${shared.id}-shared-${Date.now().toString(36)}`
+              : shared.id;
+            const readySuite: EvalSuite = { ...shared, id: uniqueId };
+            setSuites((prev) => [readySuite, ...prev]);
+            setActiveSuiteId(uniqueId);
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            pushToast('success', `${t(locale, 'toastLoadedSharedSuite')} (${readySuite.name})`);
+            await runSuiteNow(readySuite);
+            return;
+          }
+        } catch {
+          // ignore malformed share hash
+        }
+      }
+
+      await runSuiteNow();
       try {
         if (!localStorage.getItem(STORAGE_TOUR_SEEN)) {
           setShowTour(true);
@@ -265,8 +323,10 @@ export function App() {
       } catch {
         // ignore
       }
-    });
-  }, [runSuiteNow]);
+    };
+
+    void boot();
+  }, [runSuiteNow, suites, locale, pushToast]);
 
   const handleCloseTour = useCallback(() => {
     setShowTour(false);
@@ -405,6 +465,25 @@ export function App() {
     pushToast('success', `${t(locale, 'toastCreatedSuite')} (${newSuite.name})`);
   };
 
+  const handleShareSuiteLink = useCallback(async () => {
+    try {
+      const hash = await encodeSuiteToHash(activeSuite);
+      const url = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+      await navigator.clipboard.writeText(url);
+      pushToast('success', t(locale, 'toastCopiedShareLink'));
+    } catch (err) {
+      pushToast('error', `Share failed: ${(err as Error).message}`);
+    }
+  }, [activeSuite, locale, pushToast]);
+
+  const handleDeleteActiveSuite = () => {
+    if (suites.length <= 1) return;
+    const remaining = suites.filter((s) => s.id !== activeSuite.id);
+    setSuites(remaining);
+    setActiveSuiteId(remaining[0].id);
+    setActiveTab('matrix');
+  };
+
   const handleExportSuite = () => {
     downloadTextFile(
       `${activeSuite.id}.promptbench.json`,
@@ -452,8 +531,20 @@ export function App() {
   const paletteActions: PaletteAction[] = useMemo(
     () => [
       { id: 'run', group: t(locale, 'cmdGroupEval'), label: t(locale, 'cmdRunSuite'), shortcut: 'Ctrl↵', onSelect: () => void runSuiteNow() },
+      { id: 'share', group: t(locale, 'cmdGroupEval'), label: t(locale, 'cmdShareSuite'), onSelect: () => void handleShareSuiteLink() },
       { id: 'tour', group: t(locale, 'cmdGroupView'), label: t(locale, 'cmdStartTour'), onSelect: () => setShowTour(true) },
       { id: 'opt', group: t(locale, 'cmdGroupAi'), label: t(locale, 'cmdAutoOpt'), onSelect: () => void handleAutoOptimize() },
+      {
+        id: 'fuzz',
+        group: t(locale, 'cmdGroupAi'),
+        label: t(locale, 'cmdGenRedTeam'),
+        onSelect: () => {
+          const generated = generateAdversarialTestCases(activeSuite, locale);
+          handleUpdateSuite({ ...activeSuite, testCases: [...activeSuite.testCases, ...generated] });
+          pushToast('success', t(locale, 'toastRedTeamAdded'));
+          setActiveTab('dataset');
+        },
+      },
       { id: 'models', group: t(locale, 'cmdGroupConfig'), label: t(locale, 'cmdOpenModels'), onSelect: () => setShowProvidersModal(true) },
       { id: 'theme', group: t(locale, 'cmdGroupView'), label: theme === 'dark' ? t(locale, 'cmdSwitchLight') : t(locale, 'cmdSwitchDark'), onSelect: () => setTheme((x) => (x === 'dark' ? 'light' : 'dark')) },
       { id: 'locale', group: t(locale, 'cmdGroupView'), label: t(locale, 'cmdSwitchLang'), onSelect: () => setLocale((l) => (l === 'en' ? 'zh' : 'en')) },
@@ -608,6 +699,17 @@ export function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {/* Share Link button */}
+              <button
+                type="button"
+                onClick={() => void handleShareSuiteLink()}
+                title={t(locale, 'shareLinkTooltip')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/40 text-[11px] font-medium pb-text-soft cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-emerald-500" />
+                <span className="hidden md:inline">{t(locale, 'shareLinkBtn')}</span>
+              </button>
+
               {/* Guided Tour trigger */}
               <button
                 type="button"
@@ -770,7 +872,9 @@ export function App() {
             <DatasetView
               locale={locale}
               suite={activeSuite}
+              canDeleteSuite={suites.length > 1}
               onUpdateSuite={handleUpdateSuite}
+              onDeleteSuite={handleDeleteActiveSuite}
               onToast={pushToast}
             />
           )}

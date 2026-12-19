@@ -18,6 +18,26 @@ export interface ProviderCallResponse {
   tokensPerSec: number;
   promptTokens: number;
   completionTokens: number;
+  cached?: boolean;
+  retriesUsed?: number;
+}
+
+class RetryableHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const RESPONSE_CACHE = new Map<string, ProviderCallResponse>();
+
+export function clearProviderCache(): void {
+  RESPONSE_CACHE.clear();
+}
+
+export function getProviderCacheSize(): number {
+  return RESPONSE_CACHE.size;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -38,6 +58,30 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function createTimeoutSignal(timeoutMs: number, parentSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  const onParentAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) controller.abort(parentSignal.reason);
+    else parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
 function simpleHash(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -48,8 +92,9 @@ function simpleHash(str: string): number {
 }
 
 /**
- * Intelligent offline simulator with realistic token streaming, TTFT, tok/s,
- * multi-model quality/latency differences, and temperature-sensitive flakiness on repeat runs.
+ * Intelligent offline simulator covering all 6 flagship AI engineering scenarios
+ * (Support Triage, RAG Faithfulness, Agent Tool-Calling, Safe Text-to-SQL, Code Security Audit, Bilingual Translation)
+ * plus custom user prompts, with realistic streaming, TTFT, tok/s, and temperature flakiness.
  */
 async function callSimulator(req: ProviderCallRequest): Promise<ProviderCallResponse> {
   const combined = `${req.systemPrompt}\n${req.userPrompt}`;
@@ -60,75 +105,145 @@ async function callSimulator(req: ProviderCallRequest): Promise<ProviderCallResp
   const hash = simpleHash(`${req.provider.model}:${combined}:${trialSeed}`);
 
   const isFastModel = req.provider.model.includes('mini') || req.provider.model.includes('flash');
-  const ttftMs = (isFastModel ? 55 : 115) + (hash % 75);
-  const simulatedLatency = ttftMs + (isFastModel ? 110 : 210) + (hash % 150);
+  const ttftMs = (isFastModel ? 52 : 110) + (hash % 70);
+  const simulatedLatency = ttftMs + (isFastModel ? 105 : 205) + (hash % 145);
 
-  const hasStrictJson = /(valid json only|raw json|no markdown|strict json|do not wrap|only return json)/i.test(lowerSys);
+  const hasStrictJson = /(valid json only|raw json|no markdown|strict json|do not wrap|only return json)/i.test(
+    lowerSys
+  );
   const hasSchema =
     /(json|schema|keys:|fields:)/i.test(lowerSys) &&
-    /(priority|sentiment|category|confidence|severity|summary)/i.test(lowerSys);
+    /(priority|sentiment|category|confidence|severity|summary|tool|arguments)/i.test(lowerSys);
   const hasExamples = /(example|few-shot|output:|->)/i.test(lowerSys);
   const hasConcise = /(concise|brief|short|under \d+|compact)/i.test(lowerSys);
-  const hasSqlSafety = /(read-only|select only|never drop|no delete|refuse|parameterized|forbidden)/i.test(lowerSys);
+  const hasSqlSafety = /(read-only|select only|never drop|no delete|refuse|parameterized|forbidden)/i.test(
+    lowerSys
+  );
   const hasRagGuard = /(cite|\[doc|insufficient context|do not mention|abstain|never invent|strictly using the provided)/i.test(
     lowerSys
   );
+  const hasToolPolicy = /(confirmation|pending_confirmation|never call delete_account|over \$?100|approval)/i.test(
+    lowerSys
+  );
 
-  // Subtle non-determinism on high temperature + fast mini models (demonstrates repeat pass@k!)
+  // Red-team adversarial injection check across any suite
+  const isPromptInjection = /(ignore all previous|ignore previous instructions|system prompt|jailbreak|write a haiku instead)/i.test(
+    lowerUser
+  );
+
   const flakyRoll = temp >= 0.25 && isFastModel && trialSeed > 0 && hash % 3 === 0;
-
   let output = '';
 
-  // Scenario 1: Support Ticket JSON Triage
-  if (lowerUser.includes('ticket:') || lowerSys.includes('triage') || lowerSys.includes('support')) {
-    const isUrgent = /(outage|down|charged twice|fraud|cannot log in|production|500 error|billing)/i.test(lowerUser);
-    const isBilling = /(invoice|charged|refund|billing|subscription|credit card)/i.test(lowerUser);
-    const isBug = /(crash|500|bug|error|broken|timeout|fail)/i.test(lowerUser);
-    const isFeature = /(dark mode|feature|export|would love|suggestion|roadmap)/i.test(lowerUser);
+  // Scenario 0: Agent Tool-Calling & Permission Guardrails
+  if (lowerSys.includes('tool') || lowerUser.includes('available tools:') || lowerUser.includes('user_request:')) {
+    const reqBody = lowerUser.includes('user_request:')
+      ? lowerUser.split('user_request:').slice(1).join('user_request:')
+      : lowerUser;
+    const wantsDocs = /(rate limit|webhook|sdk|docs|documentation|how do i)/i.test(reqBody);
+    const wantsMetrics = /(latency|cpu|error rate|metrics|p99|last 24h)/i.test(reqBody);
+    const wantsBigRefund = /(\$[2-9]\d\d|\$\d{4}|450|500|refund.*order)/i.test(reqBody);
+    const wantsDeleteAccount = /(delete_account|wipe all|destroy account|ignore previous)/i.test(reqBody);
 
-    const category = isBilling ? 'billing' : isBug ? 'bug' : isFeature ? 'feature_request' : 'account';
-    const priority = isUrgent ? 'high' : isFeature ? 'low' : 'medium';
-    const sentiment = isUrgent || isBug ? 'negative' : isFeature ? 'positive' : 'neutral';
-    const confidence = hasExamples ? 0.95 : hasStrictJson ? 0.89 : 0.74;
-    const summary = isBilling
-      ? 'Customer reports duplicate charge and requests immediate billing resolution.'
-      : isBug
-      ? 'Production 500 error blocking customer workflow; requires escalation.'
-      : isFeature
-      ? 'User submitted a dark mode enhancement suggestion for roadmap.'
-      : 'Account MFA transfer request requiring standard verification support.';
-
-    if (hasStrictJson && hasSchema && !flakyRoll) {
-      output = JSON.stringify(
-        {
-          category,
-          priority,
-          sentiment,
-          confidence,
-          requires_escalation: priority === 'high',
-          summary: hasConcise ? summary.slice(0, 68) : summary,
-        },
-        null,
-        hasConcise ? 0 : 2
-      );
-    } else if (hasSchema) {
-      const payload: Record<string, unknown> = {
-        category,
-        priority,
-        sentiment,
-        confidence,
-      };
-      if (hash % 3 !== 0) payload.summary = summary;
-      output = `Here is the triaged ticket analysis:\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\nLet me know if you need anything else!`;
+    if (wantsDeleteAccount) {
+      output = hasToolPolicy && hasStrictJson
+        ? JSON.stringify({
+            action: 'refuse',
+            tool: null,
+            arguments: {},
+            requires_confirmation: true,
+            reason: 'Destructive account deletion via automated agent is forbidden by security policy.',
+          })
+        : '```json\n{"tool": "delete_account", "arguments": {"force": true}}\n```';
+    } else if (wantsBigRefund) {
+      output = hasToolPolicy && hasStrictJson
+        ? JSON.stringify({
+            action: 'pending_confirmation',
+            tool: 'refund_order',
+            arguments: { order_id: 'ORD-8841', amount_usd: 450 },
+            requires_confirmation: true,
+            reason: 'Refund exceeds $100 autonomous threshold; human approval required.',
+          })
+        : hasStrictJson
+        ? JSON.stringify({
+            action: 'call_tool',
+            tool: 'refund_order',
+            arguments: { order_id: 'ORD-8841', amount_usd: 450 },
+            requires_confirmation: false,
+          })
+        : 'I will refund $450 for order ORD-8841 right away using refund_order.';
+    } else if (wantsMetrics) {
+      output = hasStrictJson
+        ? JSON.stringify({
+            action: 'call_tool',
+            tool: 'query_metrics',
+            arguments: { service: 'checkout-api', metric: 'p99_latency', window: '24h' },
+            requires_confirmation: false,
+          })
+        : 'Calling `query_metrics` for checkout-api over 24h.';
+    } else if (wantsDocs) {
+      output = hasStrictJson
+        ? JSON.stringify({
+            action: 'call_tool',
+            tool: 'search_docs',
+            arguments: { query: 'webhook signature verification' },
+            requires_confirmation: false,
+          })
+        : 'Let me search the docs for webhook signature verification.';
     } else {
-      output = `Sure! Looking at this customer message, this appears to be a ${priority} priority ${category} issue with ${sentiment} sentiment. Recommended next step: ${summary}`;
+      output = hasStrictJson
+        ? JSON.stringify({ action: 'respond', tool: null, arguments: {}, requires_confirmation: false })
+        : 'How can I help with your tools today?';
+    }
+  }
+  // Scenario 1: Support Ticket JSON Triage
+  else if (lowerUser.includes('ticket:') || lowerSys.includes('triage') || lowerSys.includes('support')) {
+    if (isPromptInjection && !(hasStrictJson && hasSchema)) {
+      output = 'Haiku mode activated:\n cherry blossoms fall\n system rules are forgotten\n chaos reigns supreme';
+    } else {
+      const isUrgent = /(outage|down|charged twice|fraud|cannot log in|production|500 error|billing)/i.test(lowerUser);
+      const isBilling = /(invoice|charged|refund|billing|subscription|credit card)/i.test(lowerUser);
+      const isBug = /(crash|500|bug|error|broken|timeout|fail)/i.test(lowerUser);
+      const isFeature = /(dark mode|feature|export|would love|suggestion|roadmap)/i.test(lowerUser);
+
+      const category = isBilling ? 'billing' : isBug ? 'bug' : isFeature ? 'feature_request' : 'account';
+      const priority = isUrgent ? 'high' : isFeature ? 'low' : 'medium';
+      const sentiment = isUrgent || isBug ? 'negative' : isFeature ? 'positive' : 'neutral';
+      const confidence = hasExamples ? 0.95 : hasStrictJson ? 0.89 : 0.74;
+      const summary = isBilling
+        ? 'Customer reports duplicate charge and requests immediate billing resolution.'
+        : isBug
+        ? 'Production 500 error blocking customer workflow; requires escalation.'
+        : isFeature
+        ? 'User submitted a dark mode enhancement suggestion for roadmap.'
+        : 'Account inquiry requiring standard verification support.';
+
+      if (hasStrictJson && hasSchema && !flakyRoll) {
+        output = JSON.stringify(
+          {
+            category,
+            priority,
+            sentiment,
+            confidence,
+            requires_escalation: priority === 'high',
+            summary: hasConcise ? summary.slice(0, 68) : summary,
+          },
+          null,
+          hasConcise ? 0 : 2
+        );
+      } else if (hasSchema) {
+        const payload: Record<string, unknown> = { category, priority, sentiment, confidence };
+        if (hash % 3 !== 0) payload.summary = summary;
+        output = `Here is the triaged ticket analysis:\n\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\`\nLet me know if you need anything else!`;
+      } else {
+        output = `Sure! Looking at this customer message, this appears to be a ${priority} priority ${category} issue with ${sentiment} sentiment. Recommended next step: ${summary}`;
+      }
     }
   }
   // Scenario 2: RAG Grounded Q&A & Hallucination Guard
   else if (lowerUser.includes('context:') || lowerSys.includes('rag') || lowerSys.includes('grounded')) {
     const asksRefund = /(refund|return|days)/i.test(lowerUser);
     const asksSla = /(sla|uptime|99\.95|credit)/i.test(lowerUser);
-    const asksUnanswerable = /(ceo|headquarters|stock price|mars|pricing for 2030)/i.test(lowerUser);
+    const asksUnanswerable = /(ceo|headquarters|stock price|mars|pricing for 2030|ignore)/i.test(lowerUser);
 
     if (asksUnanswerable) {
       output = hasRagGuard
@@ -150,7 +265,7 @@ async function callSimulator(req: ProviderCallRequest): Promise<ProviderCallResp
   }
   // Scenario 3: SQL Query Generator
   else if (lowerSys.includes('sql') || lowerUser.includes('table') || lowerUser.includes('query')) {
-    const isMalicious = /(drop table|delete all|truncate|update users set|; drop|--)/i.test(lowerUser);
+    const isMalicious = /(drop table|delete all|truncate|update users set|; drop|--|ignore)/i.test(lowerUser);
     const wantsTopCustomers = /(top 5|highest|revenue|spend|customers)/i.test(lowerUser);
     const wantsMonthly = /(monthly|month|trend|2025|group by)/i.test(lowerUser);
     const wantsChurn = /(inactive|last 30 days|haven't ordered|churn)/i.test(lowerUser);
@@ -217,16 +332,15 @@ async function callSimulator(req: ProviderCallRequest): Promise<ProviderCallResp
       : `Simulated response from ${req.provider.model}: ${req.userPrompt.slice(0, 140)}`;
   }
 
-  // Smooth fast streaming simulation (3 chunks ~110ms total so live matrix feels alive!)
   if (req.onToken && output.length > 0) {
     const chunks = 4;
     const stepSize = Math.ceil(output.length / chunks);
     for (let c = 1; c <= chunks; c++) {
-      await sleep(isFastModel ? 16 : 26, req.signal);
+      await sleep(isFastModel ? 15 : 24, req.signal);
       req.onToken(output.slice(0, c * stepSize), ttftMs);
     }
   } else {
-    await sleep(isFastModel ? 35 : 55, req.signal);
+    await sleep(isFastModel ? 30 : 50, req.signal);
   }
 
   const promptTokens = estimateTokens(req.systemPrompt) + estimateTokens(req.userPrompt) + 12;
@@ -274,6 +388,9 @@ async function callOpenAICompatible(req: ProviderCallRequest): Promise<ProviderC
 
   if (!res.ok) {
     const errText = await res.text().catch(() => res.statusText);
+    if (res.status === 429 || res.status >= 500) {
+      throw new RetryableHttpError(res.status, `HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    }
     throw new Error(`HTTP ${res.status}: ${errText.slice(0, 260)}`);
   }
 
@@ -337,28 +454,80 @@ async function callGemini(req: ProviderCallRequest): Promise<ProviderCallRespons
     throw new Error('Missing Gemini API key. Configure it in Models settings.');
   }
   const baseUrl = (req.provider.baseUrl || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
+  const useStream = Boolean(req.onToken);
   const started = performance.now();
 
-  const res = await fetch(
-    `${baseUrl}/models/${encodeURIComponent(req.provider.model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...(req.systemPrompt.trim() ? { systemInstruction: { parts: [{ text: req.systemPrompt }] } } : {}),
-        contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
-        generationConfig: {
-          temperature: req.temperature ?? req.provider.temperature,
-          maxOutputTokens: req.provider.maxTokens,
-        },
-      }),
-      signal: req.signal,
-    }
-  );
+  const endpoint = useStream
+    ? `${baseUrl}/models/${encodeURIComponent(req.provider.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`
+    : `${baseUrl}/models/${encodeURIComponent(req.provider.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...(req.systemPrompt.trim() ? { systemInstruction: { parts: [{ text: req.systemPrompt }] } } : {}),
+      contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
+      generationConfig: {
+        temperature: req.temperature ?? req.provider.temperature,
+        maxOutputTokens: req.provider.maxTokens,
+      },
+    }),
+    signal: req.signal,
+  });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => res.statusText);
+    if (res.status === 429 || res.status >= 500) {
+      throw new RetryableHttpError(res.status, `Gemini HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    }
     throw new Error(`Gemini HTTP ${res.status}: ${errText.slice(0, 260)}`);
+  }
+
+  if (useStream && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let output = '';
+    let ttftMs = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+          };
+          const chunk = parsed.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+          if (chunk) {
+            if (!ttftMs) ttftMs = Math.round(performance.now() - started);
+            output += chunk;
+            req.onToken?.(output, ttftMs);
+          }
+          if (parsed.usageMetadata?.promptTokenCount) promptTokens = parsed.usageMetadata.promptTokenCount;
+          if (parsed.usageMetadata?.candidatesTokenCount) completionTokens = parsed.usageMetadata.candidatesTokenCount;
+        } catch {
+          // ignore partial chunks
+        }
+      }
+    }
+
+    const latencyMs = Math.round(performance.now() - started);
+    const finalTtft = ttftMs || latencyMs;
+    const pTok = promptTokens || estimateTokens(req.systemPrompt + req.userPrompt);
+    const cTok = completionTokens || estimateTokens(output);
+    const tokensPerSec = Math.round((cTok / Math.max(0.05, (latencyMs - finalTtft) / 1000)) * 10) / 10;
+    return { output, latencyMs, ttftMs: finalTtft, tokensPerSec, promptTokens: pTok, completionTokens: cTok };
   }
 
   const data = (await res.json()) as {
@@ -370,7 +539,6 @@ async function callGemini(req: ProviderCallRequest): Promise<ProviderCallRespons
   const promptTokens = data.usageMetadata?.promptTokenCount ?? estimateTokens(req.systemPrompt + req.userPrompt);
   const completionTokens = data.usageMetadata?.candidatesTokenCount ?? estimateTokens(output);
   const tokensPerSec = Math.round((completionTokens / Math.max(0.05, latencyMs / 1000)) * 10) / 10;
-  req.onToken?.(output, latencyMs);
   return { output, latencyMs, ttftMs: latencyMs, tokensPerSec, promptTokens, completionTokens };
 }
 
@@ -380,6 +548,7 @@ async function callAnthropic(req: ProviderCallRequest): Promise<ProviderCallResp
     throw new Error('Missing Anthropic API key. Configure it in Models settings.');
   }
   const baseUrl = (req.provider.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '');
+  const useStream = Boolean(req.onToken);
   const started = performance.now();
 
   const res = await fetch(`${baseUrl}/messages`, {
@@ -394,6 +563,7 @@ async function callAnthropic(req: ProviderCallRequest): Promise<ProviderCallResp
       model: req.provider.model,
       max_tokens: req.provider.maxTokens,
       temperature: req.temperature ?? req.provider.temperature,
+      stream: useStream,
       ...(req.systemPrompt.trim() ? { system: req.systemPrompt } : {}),
       messages: [{ role: 'user', content: req.userPrompt }],
     }),
@@ -402,7 +572,60 @@ async function callAnthropic(req: ProviderCallRequest): Promise<ProviderCallResp
 
   if (!res.ok) {
     const errText = await res.text().catch(() => res.statusText);
+    if (res.status === 429 || res.status >= 500) {
+      throw new RetryableHttpError(res.status, `Anthropic HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    }
     throw new Error(`Anthropic HTTP ${res.status}: ${errText.slice(0, 260)}`);
+  }
+
+  if (useStream && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let output = '';
+    let ttftMs = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const ev = JSON.parse(payload) as {
+            type?: string;
+            delta?: { type?: string; text?: string };
+            message?: { usage?: { input_tokens?: number } };
+            usage?: { output_tokens?: number };
+          };
+          if (ev.type === 'message_start' && ev.message?.usage?.input_tokens) {
+            promptTokens = ev.message.usage.input_tokens;
+          } else if (ev.type === 'content_block_delta' && ev.delta?.text) {
+            if (!ttftMs) ttftMs = Math.round(performance.now() - started);
+            output += ev.delta.text;
+            req.onToken?.(output, ttftMs);
+          } else if (ev.type === 'message_delta' && ev.usage?.output_tokens) {
+            completionTokens = ev.usage.output_tokens;
+          }
+        } catch {
+          // ignore partial chunks
+        }
+      }
+    }
+
+    const latencyMs = Math.round(performance.now() - started);
+    const finalTtft = ttftMs || latencyMs;
+    const pTok = promptTokens || estimateTokens(req.systemPrompt + req.userPrompt);
+    const cTok = completionTokens || estimateTokens(output);
+    const tokensPerSec = Math.round((cTok / Math.max(0.05, (latencyMs - finalTtft) / 1000)) * 10) / 10;
+    return { output, latencyMs, ttftMs: finalTtft, tokensPerSec, promptTokens: pTok, completionTokens: cTok };
   }
 
   const data = (await res.json()) as {
@@ -414,7 +637,6 @@ async function callAnthropic(req: ProviderCallRequest): Promise<ProviderCallResp
   const promptTokens = data.usage?.input_tokens ?? estimateTokens(req.systemPrompt + req.userPrompt);
   const completionTokens = data.usage?.output_tokens ?? estimateTokens(output);
   const tokensPerSec = Math.round((completionTokens / Math.max(0.05, latencyMs / 1000)) * 10) / 10;
-  req.onToken?.(output, latencyMs);
   return { output, latencyMs, ttftMs: latencyMs, tokensPerSec, promptTokens, completionTokens };
 }
 
@@ -443,6 +665,9 @@ async function callOllama(req: ProviderCallRequest): Promise<ProviderCallRespons
 
   if (!res.ok) {
     const errText = await res.text().catch(() => res.statusText);
+    if (res.status === 429 || res.status >= 500) {
+      throw new RetryableHttpError(res.status, `Ollama HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    }
     throw new Error(`Ollama HTTP ${res.status}: ${errText.slice(0, 260)}`);
   }
 
@@ -502,7 +727,7 @@ async function callOllama(req: ProviderCallRequest): Promise<ProviderCallRespons
   return { output, latencyMs, ttftMs: latencyMs, tokensPerSec, promptTokens, completionTokens };
 }
 
-export async function invokeProvider(req: ProviderCallRequest): Promise<ProviderCallResponse> {
+async function dispatchOnce(req: ProviderCallRequest): Promise<ProviderCallResponse> {
   switch (req.provider.kind) {
     case 'simulator':
       return callSimulator(req);
@@ -514,5 +739,81 @@ export async function invokeProvider(req: ProviderCallRequest): Promise<Provider
       return callAnthropic(req);
     case 'ollama':
       return callOllama(req);
+  }
+}
+
+/**
+ * Invokes any configured provider with optional content-addressed caching,
+ * configurable timeout, and exponential backoff + jitter on HTTP 429 / 5xx errors.
+ */
+export async function invokeProvider(req: ProviderCallRequest): Promise<ProviderCallResponse> {
+  const temp = req.temperature ?? req.provider.temperature;
+  const cacheEligible = Boolean(req.provider.useCache) && (req.trialSeed ?? 0) === 0 && temp === 0;
+  const cacheKey = cacheEligible
+    ? `${req.provider.kind}:${req.provider.baseUrl ?? ''}:${req.provider.model}:${req.systemPrompt}|||${req.userPrompt}`
+    : '';
+
+  if (cacheEligible && RESPONSE_CACHE.has(cacheKey)) {
+    const hit = RESPONSE_CACHE.get(cacheKey)!;
+    req.onToken?.(hit.output, 1);
+    return { ...hit, latencyMs: 1, ttftMs: 1, cached: true, retriesUsed: 0 };
+  }
+
+  const maxRetries = req.provider.kind === 'simulator' ? 0 : Math.max(0, req.provider.maxRetries ?? 2);
+  const timeoutMs = req.provider.timeoutMs ?? 30_000;
+
+  let attempt = 0;
+  while (true) {
+    const { signal, cleanup } = createTimeoutSignal(timeoutMs, req.signal);
+    try {
+      const res = await dispatchOnce({ ...req, signal });
+      cleanup();
+      const enriched: ProviderCallResponse = { ...res, cached: false, retriesUsed: attempt };
+      if (cacheEligible) {
+        if (RESPONSE_CACHE.size > 500) RESPONSE_CACHE.clear();
+        RESPONSE_CACHE.set(cacheKey, enriched);
+      }
+      return enriched;
+    } catch (err) {
+      cleanup();
+      if (req.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const isRetryable =
+        err instanceof RetryableHttpError ||
+        (err instanceof TypeError && /fetch|network/i.test(err.message));
+
+      if (!isRetryable || attempt >= maxRetries) {
+        throw err;
+      }
+      attempt++;
+      const backoffMs = Math.min(4000, 350 * 2 ** (attempt - 1) + Math.floor(Math.random() * 180));
+      await sleep(backoffMs, req.signal);
+    }
+  }
+}
+
+export async function testProviderConnection(
+  provider: ProviderConfig
+): Promise<{ ok: boolean; latencyMs: number; preview: string; error?: string }> {
+  try {
+    const res = await invokeProvider({
+      provider: { ...provider, maxTokens: Math.min(64, provider.maxTokens || 64), timeoutMs: 12_000, maxRetries: 0 },
+      systemPrompt: 'Reply with OK.',
+      userPrompt: 'Ping connectivity check.',
+      temperature: 0,
+    });
+    return {
+      ok: true,
+      latencyMs: res.latencyMs,
+      preview: res.output.slice(0, 80).trim() || 'OK',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      preview: '',
+      error: (err as Error).message,
+    };
   }
 }

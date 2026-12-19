@@ -7,9 +7,12 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   Pin,
+  Radar,
   RotateCcw,
+  ShieldAlert,
   Zap,
 } from 'lucide-react';
 import { t } from '../i18n';
@@ -23,8 +26,10 @@ import type {
 import { toYaml } from '../engine/codecs';
 import {
   downloadTextFile,
+  generateCsvReport,
   generateJUnitXmlReport,
   generateMarkdownReport,
+  generateSarifReport,
   generateStandaloneHtmlReport,
 } from '../engine/export';
 import { formatUsd } from '../engine/tokens';
@@ -41,6 +46,8 @@ interface AnalyticsViewProps {
   onToast: (type: 'success' | 'info' | 'error', text: string) => void;
 }
 
+const SERIES_COLORS = ['#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#0ea5e9', '#a855f7'];
+
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   locale,
   suite,
@@ -53,7 +60,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onToast,
 }) => {
   const [copiedMd, setCopiedMd] = useState(false);
-  const [monthlyVolumeK, setMonthlyVolumeK] = useState(250); // 250k requests/month
+  const [monthlyVolumeK, setMonthlyVolumeK] = useState(250);
 
   const mdReport = useMemo(
     () => generateMarkdownReport(suite, summaries, results),
@@ -101,6 +108,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     onToast('success', `${t(locale, 'toastExportedYaml')} (${suite.id}.promptbench.yaml)`);
   };
 
+  const exportCsv = () => {
+    const csv = generateCsvReport(suite, results);
+    downloadTextFile(`${suite.id}-results.csv`, csv, 'text/csv;charset=utf-8');
+    onToast('success', `${t(locale, 'toastExportedCsv')} (${suite.id}-results.csv)`);
+  };
+
+  const exportSarif = () => {
+    const sarif = generateSarifReport(suite, results);
+    downloadTextFile(`${suite.id}.sarif.json`, sarif, 'application/sarif+json;charset=utf-8');
+    onToast('success', `${t(locale, 'toastExportedSarif')} (${suite.id}.sarif.json)`);
+  };
+
   const exportJUnit = () => {
     const xml = generateJUnitXmlReport(suite, results.filter((r) => !r.streaming));
     downloadTextFile(`${suite.id}-junit.xml`, xml, 'application/xml;charset=utf-8');
@@ -108,6 +127,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   };
 
   const maxLatency = Math.max(400, ...summaries.map((s) => s.avgLatencyMs * 1.28));
+  const minLatency = Math.min(...summaries.map((s) => s.avgLatencyMs || 100));
+  const maxCost100k = Math.max(0.01, ...summaries.map((s) => s.costPer100kUsd));
+
   const bestPass = summaries.reduce((m, s) => Math.max(m, s.passRate), 0);
   const avgTps =
     summaries.length > 0
@@ -118,6 +140,28 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       ? Math.round(summaries.reduce((acc, s) => acc + s.avgTtftMs, 0) / summaries.length)
       : 0;
   const totalRunCost = summaries.reduce((acc, s) => acc + s.totalCostUsd, 0);
+
+  // 5-Axis Radar Geometry
+  const radarAxes = [
+    t(locale, 'radarAcc'),
+    t(locale, 'radarQual'),
+    t(locale, 'radarSpd'),
+    t(locale, 'radarStab'),
+    t(locale, 'radarEcon'),
+  ];
+  const radarCx = 150;
+  const radarCy = 110;
+  const radarR = 62;
+
+  const radarPoint = (axisIdx: number, norm0to100: number, clamp = true) => {
+    const angle = -Math.PI / 2 + (axisIdx * Math.PI * 2) / 5;
+    const pct = clamp ? Math.max(8, Math.min(100, norm0to100)) : norm0to100;
+    const r = (pct / 100) * radarR;
+    return {
+      x: radarCx + Math.cos(angle) * r,
+      y: radarCy + Math.sin(angle) * r,
+    };
+  };
 
   return (
     <div className="space-y-5">
@@ -130,11 +174,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </h3>
           <p className="text-xs pb-muted mt-0.5">{t(locale, 'analyticsSub')}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={copyMarkdown}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
           >
             {copiedMd ? (
               <Check className="w-3.5 h-3.5 text-emerald-500" />
@@ -145,18 +189,34 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+            {t(locale, 'exportCsvBtn')}
+          </button>
+          <button
+            type="button"
             onClick={exportYaml}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
           >
             <FileCode2 className="w-3.5 h-3.5 text-amber-400" />
             {t(locale, 'exportYaml')}
           </button>
           <button
             type="button"
-            onClick={exportJUnit}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+            onClick={exportSarif}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-500" />
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
+            {t(locale, 'exportSarifBtn')}
+          </button>
+          <button
+            type="button"
+            onClick={exportJUnit}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border pb-border pb-surface hover:border-indigo-500/60 text-xs font-medium pb-text transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-400" />
             {t(locale, 'exportJUnit')}
           </button>
           <button
@@ -203,7 +263,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* 3-Column Visual Charts Row: Pass/Score Bars + 5-Axis Radar + Latency Frontier */}
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
             {/* Quality vs Pass Rate Chart */}
             <div className="rounded-xl border pb-border pb-panel p-4 space-y-4">
               <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted">
@@ -218,8 +279,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         <span className="font-mono text-[10px] pb-muted">({s.model})</span>
                       </span>
                       <span className="font-mono pb-muted shrink-0">
-                        {t(locale, 'chartPassWord')} <strong className="text-emerald-500">{s.passRate}%</strong> · {t(locale, 'score')}{' '}
-                        <strong className="text-indigo-400">{s.avgScore}</strong>
+                        {t(locale, 'chartPassWord')} <strong className="text-emerald-500">{s.passRate}%</strong> ·{' '}
+                        {t(locale, 'score')} <strong className="text-indigo-400">{s.avgScore}</strong>
                       </span>
                     </div>
                     <div className="space-y-1">
@@ -241,14 +302,109 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
 
+            {/* 5-Axis SVG Capability Radar Chart */}
+            <div className="rounded-xl border pb-border pb-panel p-4 space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
+                <Radar className="w-3.5 h-3.5 text-indigo-400" />
+                {t(locale, 'radarChartTitle')}
+              </h4>
+              <svg viewBox="0 0 300 218" className="w-full h-auto">
+                {/* Concentric pentagon rings */}
+                {[25, 50, 75, 100].map((lvl) => {
+                  const pts = [0, 1, 2, 3, 4]
+                    .map((idx) => {
+                      const p = radarPoint(idx, lvl);
+                      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+                    })
+                    .join(' ');
+                  return (
+                    <polygon
+                      key={lvl}
+                      points={pts}
+                      fill="none"
+                      stroke="var(--pb-grid)"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+                {/* Axis spokes & labels */}
+                {radarAxes.map((label, idx) => {
+                  const outer = radarPoint(idx, 100);
+                  const lblPt = radarPoint(idx, 130, false);
+                  return (
+                    <g key={label}>
+                      <line
+                        x1={radarCx}
+                        y1={radarCy}
+                        x2={outer.x}
+                        y2={outer.y}
+                        stroke="var(--pb-border)"
+                        strokeDasharray="2 2"
+                      />
+                      <text
+                        x={lblPt.x}
+                        y={lblPt.y + 3}
+                        textAnchor="middle"
+                        fill="var(--pb-muted)"
+                        fontSize="9.5"
+                        fontWeight="600"
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Variant polygons */}
+                {summaries.slice(0, 5).map((s, idx) => {
+                  const color = SERIES_COLORS[idx % SERIES_COLORS.length];
+                  const speedScore =
+                    s.avgLatencyMs > 0 ? Math.round((minLatency / s.avgLatencyMs) * 100) : 80;
+                  const econScore =
+                    s.costPer100kUsd === 0
+                      ? 100
+                      : Math.round((1 - (s.costPer100kUsd / maxCost100k) * 0.7) * 100);
+                  const vals = [s.passRate, s.avgScore, speedScore, s.avgConsistency, econScore];
+                  const pts = vals
+                    .map((v, axisIdx) => {
+                      const p = radarPoint(axisIdx, v);
+                      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+                    })
+                    .join(' ');
+                  return (
+                    <g key={s.columnKey}>
+                      <polygon
+                        points={pts}
+                        fill={color}
+                        fillOpacity="0.14"
+                        stroke={color}
+                        strokeWidth="1.8"
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] pb-muted">
+                {summaries.slice(0, 5).map((s, idx) => (
+                  <span key={s.columnKey} className="inline-flex items-center gap-1">
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: SERIES_COLORS[idx % SERIES_COLORS.length] }}
+                    />
+                    {s.variantName.split('·')[0].trim()}
+                  </span>
+                ))}
+              </div>
+            </div>
+
             {/* Latency vs Quality SVG Scatter */}
             <div className="rounded-xl border pb-border pb-panel p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold uppercase tracking-wider pb-muted flex items-center gap-1.5">
                   <Zap className="w-3.5 h-3.5 text-sky-400" />
                   {t(locale, 'chartFrontierTitle')}
                 </h4>
-                <span className="text-[11px] pb-muted">{t(locale, 'chartFrontierHint')}</span>
+                <span className="text-[10.5px] pb-muted">{t(locale, 'chartFrontierHint')}</span>
               </div>
               <svg viewBox="0 0 430 210" className="w-full h-auto">
                 {[0, 25, 50, 75, 100].map((v) => {
@@ -285,8 +441,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 {summaries.map((s, idx) => {
                   const x = 56 + (s.avgLatencyMs / maxLatency) * 326;
                   const y = 175 - (s.avgScore / 100) * 145;
-                  const colors = ['#f43f5e', '#f59e0b', '#10b981', '#6366f1', '#0ea5e9', '#a855f7'];
-                  const fill = colors[idx % colors.length];
+                  const fill = SERIES_COLORS[idx % SERIES_COLORS.length];
                   const labelOnLeft = x > 265;
                   const yOffset = idx % 2 === 0 ? -11 : 16;
                   return (

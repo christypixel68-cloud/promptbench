@@ -11,7 +11,9 @@ export function generateMarkdownReport(
 
   lines.push(`# PromptBench Report — ${suite.name}`);
   lines.push('');
-  lines.push(`- **Columns Evaluated**: ${summaries.length} (Variant × Model) | **Test Cases**: ${suite.testCases.length}`);
+  lines.push(
+    `- **Columns Evaluated**: ${summaries.length} (Variant × Model) | **Test Cases**: ${suite.testCases.length}`
+  );
   lines.push(`- **Generated**: ${new Date().toISOString()}`);
   lines.push('');
   lines.push('## Variant × Model Leaderboard');
@@ -47,8 +49,138 @@ export function generateMarkdownReport(
   }
 
   lines.push('');
-  lines.push('> Generated locally with **PromptBench v2** (zero cloud lock-in).');
+  lines.push('> Generated locally with **PromptBench v3** (zero cloud lock-in).');
   return lines.join('\n');
+}
+
+function escapeCsvCell(val: unknown): string {
+  const s = String(val ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+/**
+ * Generates an RFC-4180 CSV spreadsheet export of all evaluated cells for Excel / Pandas / Sheets.
+ */
+export function generateCsvReport(suite: EvalSuite, results: CellEvalResult[]): string {
+  const headers = [
+    'suite_id',
+    'suite_name',
+    'test_case_id',
+    'test_case_name',
+    'variant_id',
+    'variant_name',
+    'model',
+    'passed',
+    'score',
+    'consistency_rate',
+    'ttft_ms',
+    'latency_ms',
+    'tokens_per_sec',
+    'prompt_tokens',
+    'completion_tokens',
+    'estimated_cost_usd',
+    'failed_assertions',
+    'output',
+  ];
+
+  const rows = results
+    .filter((r) => !r.streaming)
+    .map((r) => {
+      const tc = suite.testCases.find((t) => t.id === r.testCaseId);
+      const v = suite.variants.find((x) => x.id === r.variantId);
+      const failedAssertions = r.assertions
+        .filter((a) => !a.passed)
+        .map((a) => `${a.label}: ${a.message}`)
+        .join(' | ');
+      return [
+        suite.id,
+        suite.name,
+        r.testCaseId,
+        tc?.name ?? r.testCaseId,
+        r.variantId,
+        v?.name ?? r.variantId,
+        r.model,
+        r.passed,
+        r.score,
+        r.consistencyRate,
+        r.ttftMs,
+        r.latencyMs,
+        r.tokensPerSec,
+        r.promptTokens,
+        r.completionTokens,
+        r.estimatedCostUsd.toFixed(6),
+        failedAssertions,
+        r.error ? `ERROR: ${r.error}` : r.output,
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+
+  return [headers.join(','), ...rows].join('\n');
+}
+
+/**
+ * Generates a SARIF 2.1.0 report compatible with GitHub Code Scanning / Security tab
+ * so prompt-injection leaks and broken output contracts surface directly in Pull Requests.
+ */
+export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[]): string {
+  const rulesMap = new Map<string, { id: string; name: string; shortDescription: { text: string } }>();
+  for (const r of [...suite.defaultAssertions, ...suite.testCases.flatMap((tc) => tc.assertions)]) {
+    if (!rulesMap.has(r.id)) {
+      rulesMap.set(r.id, {
+        id: r.id,
+        name: r.type,
+        shortDescription: { text: r.label || `${r.type} assertion` },
+      });
+    }
+  }
+
+  const sarifResults = results
+    .filter((r) => !r.streaming && !r.passed)
+    .flatMap((r) => {
+      const vName = suite.variants.find((v) => v.id === r.variantId)?.name ?? r.variantId;
+      const tcName = suite.testCases.find((t) => t.id === r.testCaseId)?.name ?? r.testCaseId;
+      return r.assertions
+        .filter((a) => !a.passed)
+        .map((a) => ({
+          ruleId: a.ruleId,
+          level: a.type === 'not-contains' || a.type === 'llm-rubric' ? 'error' : 'warning',
+          message: {
+            text: `[${vName} · ${r.model}] Case "${tcName}" failed ${a.label}: ${a.message}`,
+          },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: `${suite.id}.promptbench.yaml` },
+                region: { startLine: 1 },
+              },
+            },
+          ],
+        }));
+    });
+
+  const doc = {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'PromptBench',
+            version: '3.0.0',
+            informationUri: 'https://github.com/promptbench/promptbench',
+            rules: Array.from(rulesMap.values()),
+          },
+        },
+        results: sarifResults,
+      },
+    ],
+  };
+
+  return JSON.stringify(doc, null, 2);
 }
 
 function escapeXml(str: string): string {
@@ -159,7 +291,7 @@ export function generateStandaloneHtmlReport(
 </head>
 <body>
   <div class="wrap">
-    <h1>PromptBench v2 Evaluation Report — ${escapeHtml(suite.name)}</h1>
+    <h1>PromptBench v3 Evaluation Report — ${escapeHtml(suite.name)}</h1>
     <div class="sub">Generated locally: ${escapeHtml(new Date().toLocaleString())} · Columns: ${summaries.length}</div>
     <table>
       <thead><tr><th>Variant / Model</th><th>Pass Rate</th><th>Avg Score</th><th>Consistency</th><th>TTFT / Latency</th><th>Throughput</th><th>100k Calls Est.</th></tr></thead>
