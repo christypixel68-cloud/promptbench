@@ -256,7 +256,7 @@ export function generateSarifReport(suite: EvalSuite, results: CellEvalResult[])
           driver: {
             name: 'PromptBench',
             version: '3.1.0',
-            informationUri: 'https://github.com/promptbench/promptbench',
+            informationUri: 'https://github.com/christypixel68-cloud/promptbench',
             rules: Array.from(rulesMap.values()),
           },
         },

@@ -6,6 +6,8 @@
 
 **Local-First LLM Evaluation, Prompt Optimization & Quality Regression Platform (Web Studio + Unified CLI)**
 
+[![CI](https://github.com/christypixel68-cloud/promptbench/actions/workflows/ci.yml/badge.svg)](https://github.com/christypixel68-cloud/promptbench/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-10b981.svg)](https://christypixel68-cloud.github.io/promptbench/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/Release-v3.1.0-8b5cf6.svg)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
@@ -15,7 +17,7 @@
 
 *Test, stream, fuzz, diff, auto-optimize, and benchmark prompts across **OpenAI**, **Google Gemini**, **Anthropic Claude**, **DeepSeek**, **OpenRouter**, **Groq**, and **Ollama** — 100% locally with zero SaaS telemetry.*
 
-[English](./README.md) · [简体中文](./README.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
+[**Live Studio Demo**](https://christypixel68-cloud.github.io/promptbench/) · [English](./README.md) · [简体中文](./README.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md)
 
 </div>
 
@@ -88,7 +90,7 @@ Compare models on a **5-Axis SVG Capability Radar**, inspect the **Latency vs. Q
 ### 1. Launch the Web Studio
 
 ```bash
-git clone https://github.com/your-org/promptbench.git
+git clone https://github.com/christypixel68-cloud/promptbench.git
 cd promptbench
 npm install
 npm run dev

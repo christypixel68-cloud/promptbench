@@ -6,6 +6,8 @@
 
 **本地优先的 LLM 评测、Prompt 优化与质量回归平台（Web Studio + 统一核心 CLI）**
 
+[![CI](https://github.com/christypixel68-cloud/promptbench/actions/workflows/ci.yml/badge.svg)](https://github.com/christypixel68-cloud/promptbench/actions/workflows/ci.yml)
+[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-GitHub%20Pages-10b981.svg)](https://christypixel68-cloud.github.io/promptbench/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366f1.svg)](./LICENSE)
 [![Version](https://img.shields.io/badge/Release-v3.1.0-8b5cf6.svg)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.1-3178c6.svg)](https://www.typescriptlang.org/)
@@ -15,7 +17,7 @@
 
 *零云端绑定、纯本地运行，原生支持 **OpenAI**、**Google Gemini**、**Anthropic Claude**、**DeepSeek**、**OpenRouter**、**Groq** 与 **Ollama**。*
 
-[English](./README.md) · [简体中文](./README.zh-CN.md) · [更新日志](./CHANGELOG.md)
+[**在线体验 Live Demo**](https://christypixel68-cloud.github.io/promptbench/) · [English](./README.md) · [简体中文](./README.zh-CN.md) · [更新日志](./CHANGELOG.md)
 
 </div>
 

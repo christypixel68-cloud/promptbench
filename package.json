@@ -20,6 +20,14 @@
     "ollama"
   ],
   "license": "MIT",
+  "homepage": "https://christypixel68-cloud.github.io/promptbench/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/christypixel68-cloud/promptbench.git"
+  },
+  "bugs": {
+    "url": "https://github.com/christypixel68-cloud/promptbench/issues"
+  },
   "bin": {
     "promptbench": "./cli/promptbench.mjs"
   },
